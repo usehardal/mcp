@@ -136,6 +136,10 @@ protects, its trust boundaries and the patterns to flag.
 - Name a new branch after its Linear issue: `feature/dev-1234` for a Feature,
   `bug/dev-1234` for a Bug. Ask for the issue if you don't have one. Leave
   the issue ID out of commit messages; the branch name already carries it.
+- Where the repo has a `stage` branch, branch from it and open the PR into
+  it; code reaches the default branch only through a release PR from
+  `stage`, or a hotfix: a `bug/` branch cut from the default branch, with the
+  `hotfix` label. Elsewhere, the PR goes into the default branch.
 - Before opening a PR, run the repo's lint, type-check and tests, then a
   fresh-context review of the change (the `local-review` skill where the
   repo has it), and fix what they find.
