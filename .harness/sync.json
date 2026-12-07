@@ -1,14 +1,14 @@
 {
   "source": "usehardal/harness",
-  "commit": "8c2b1d3bb801ba3cdc3df61e52f79c5b0e7709f7",
+  "commit": "ac0f1f8c139538b86f7158beb4947ce60b627940",
   "files": {
-    ".harness/check.mjs": "4507d06524cd3a27d824de1df9e8fbcbeb10cd6f0618d46c7806ebdcd2e04d15",
-    ".github/pull_request_template.md": "a7a3de47e4d6db2d765a7b926bd69a7f3098386b450264de76a2d90cbe765703"
+    ".harness/check.mjs": "9df0ed328d451a1680734d71378288d84ec9dde8f7dc72382dffc913deb71937",
+    ".github/pull_request_template.md": "3682e1d5ddf26ed727b2c7e6f248bc4380de3e50897ad1977ac973509f7a7a02"
   },
   "blocks": {
     "AGENTS.md": {
       "source": "AGENTS.base.md",
-      "sha256": "f6f658821550ea811483e1dc12e8c7ab064b266bd956bfd0252932321ecb9ce4"
+      "sha256": "11668ec869fe16f5670cd53c7528bc543f41a7c95ce0bb2e7a189dd3d4f42f1d"
     }
   }
 }

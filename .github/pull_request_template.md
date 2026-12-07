@@ -1,10 +1,10 @@
 ## What and why
 
-<!-- One or two sentences: what this PR changes and why. The Linear issue is in the branch name. -->
+<!-- One or two sentences: what this PR changes and why. The Linear issue is in the branch name. A release PR from stage lists the issues it carries instead; each passed testing on stage. A hotfix says why it can't wait for a release. -->
 
 ## Testing
 
-<!-- What you ran and what it showed: commands, test counts, manual checks and where. "Not tested" is allowed with the reason; an empty section isn't. -->
+<!-- What you ran and what it showed: commands, test counts, manual checks and where (local, or stage once merged there). "Not tested" is allowed with the reason; an empty section isn't. -->
 
 ## Risk
 
