@@ -1,6 +1,6 @@
 {
   "source": "usehardal/harness",
-  "commit": "ac0f1f8c139538b86f7158beb4947ce60b627940",
+  "commit": "b30be6e1f0df1600b9c87672083149715746352a",
   "files": {
     ".harness/check.mjs": "9df0ed328d451a1680734d71378288d84ec9dde8f7dc72382dffc913deb71937",
     ".github/pull_request_template.md": "3682e1d5ddf26ed727b2c7e6f248bc4380de3e50897ad1977ac973509f7a7a02"
@@ -8,7 +8,7 @@
   "blocks": {
     "AGENTS.md": {
       "source": "AGENTS.base.md",
-      "sha256": "11668ec869fe16f5670cd53c7528bc543f41a7c95ce0bb2e7a189dd3d4f42f1d"
+      "sha256": "700da621c67a220b424445a132657b4a6f0f3d73a9521d402a979985b8cd4618"
     }
   }
 }

@@ -143,6 +143,7 @@ protects, its trust boundaries and the patterns to flag.
 - Before opening a PR, run the repo's lint, type-check and tests, then a
   fresh-context review of the change (the `local-review` skill where the
   repo has it), and fix what they find.
-- Open a PR with the repo's `.github/pull_request_template.md` filled in,
-  every section answered; the author reviews it before asking for approval.
+- Open a PR ready for review, not as a draft (Codex doesn't review drafts),
+  with the repo's `.github/pull_request_template.md` filled in, every section
+  answered. The author reviews it before asking for approval.
 <!-- END AGENTS.base.md -->
