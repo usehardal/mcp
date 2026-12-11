@@ -1,6 +1,6 @@
 # Hardal MCP
 
-The remote MCP server behind `https://mcp.usehardal.com`, a Bun + Elysia
+The remote MCP server behind `https://mcp.hardal.ai`, a Bun + Elysia
 service on Azure Container Apps (`hardal-mcp`). Users connect from Claude,
 ChatGPT or any streamable-HTTP MCP client and sign in with Beacon OAuth. Each
 tool in `src/tools` reads Beacon's public Reports API (`/v1`) with a token

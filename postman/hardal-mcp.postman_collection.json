@@ -8,7 +8,7 @@
     {
       "key": "baseUrl",
       "value": "http://localhost:1922",
-      "description": "Origin of the MCP server. Production: https://mcp.usehardal.com"
+      "description": "Origin of the MCP server. Production: https://mcp.hardal.ai"
     },
     {
       "key": "accessToken",
