@@ -1,6 +1,6 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-07-09/server.schema.json",
-  "name": "io.github.usehardal/hardal",
+  "name": "ai.hardal/hardal",
   "description": "Query Hardal analytics, events, and conversion funnels through your Hardal account.",
   "status": "active",
   "version": "1.0.0",
@@ -12,7 +12,7 @@
   "remotes": [
     {
       "type": "streamable-http",
-      "url": "https://mcp.usehardal.com"
+      "url": "https://mcp.hardal.ai"
     }
   ]
 }
