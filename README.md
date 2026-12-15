@@ -1,15 +1,18 @@
 <p align="center">
-  <img src="./assets/icon.svg" width="88" height="88" alt="Hardal">
+  <a href="https://usehardal.com/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://imge.usehardal.com/cdn/logo/new/svg/hnav0hronsb1fttdnmph.svg?raw=1">
+      <source media="(prefers-color-scheme: light)" srcset="https://imge.usehardal.com/cdn/logo/new/svg/ptlior6hfvknmblekenh.svg?raw=1">
+      <img src="https://imge.usehardal.com/cdn/logo/new/svg/ptlior6hfvknmblekenh.svg?raw=1" alt="Hardal" width="180">
+    </picture>
+  </a>
 </p>
 
-<h1 align="center">Hardal MCP</h1>
-
-<p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-1.0.0-141020">
-  <img alt="license" src="https://img.shields.io/badge/license-MIT-141020">
-</p>
+# Hardal MCP
 
 A remote [MCP](https://modelcontextprotocol.io) server for querying your [Hardal](https://usehardal.com) analytics from Claude, ChatGPT, or any other MCP client — ask about traffic, events, acquisition, funnels, and campaigns in plain language. You sign in with your own Hardal account, and the server only ever sees the workspaces you approve.
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) [![Version: 1.0.0](https://img.shields.io/badge/version-1.0.0-green.svg)](package.json)
 
 ## Connect
 
@@ -105,3 +108,9 @@ Questions or a vulnerability to report: **support@usehardal.com**.
 ## License
 
 MIT — see [LICENSE](./LICENSE).
+
+## Links
+
+- [Hardal documentation](https://docs.usehardal.com)
+- [Hardal website](https://usehardal.com)
+- [Report an issue](https://github.com/usehardal/mcp/issues)
