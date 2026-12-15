@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { config } from "../config";
 import { CLIENT_ASSERTION_TYPE_JWT_BEARER } from "./constants";
 import { discoverAuthorizationServer } from "./discovery";
@@ -31,7 +32,28 @@ type IntrospectionResponse = {
   client_name?: string | null;
 };
 
+const inFlight = new Map<string, Promise<IntrospectionResult>>();
+let admitted = 0;
+
 export async function introspectToken(token: string): Promise<IntrospectionResult> {
+  const key = createHash("sha256").update(token).digest("base64");
+  const pending = inFlight.get(key);
+  if (pending) return pending;
+
+  if (admitted >= config.oauth.preAuthMaxInFlight) {
+    throw new Error("pre-auth introspection capacity reached");
+  }
+  admitted += 1;
+
+  const request = introspectUncached(token).finally(() => {
+    inFlight.delete(key);
+    admitted -= 1;
+  });
+  inFlight.set(key, request);
+  return request;
+}
+
+async function introspectUncached(token: string): Promise<IntrospectionResult> {
   const metadata = await discoverAuthorizationServer();
   const assertion = await createServiceAssertion(metadata.introspection_endpoint);
 

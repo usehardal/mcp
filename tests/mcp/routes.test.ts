@@ -9,12 +9,9 @@ import {
 
 let introspectionResult: unknown = { active: false };
 
-mock.module("../../src/oauth/introspection", () => ({
-  introspectToken: async () => introspectionResult,
-}));
-
-const { mcpRoutes } = await import("../../src/modules/mcp/routes");
+const { createMcpRoutes } = await import("../../src/modules/mcp/routes");
 const { config } = await import("../../src/config");
+const mcpRoutes = createMcpRoutes(async () => introspectionResult as never);
 
 const initialize = {
   jsonrpc: "2.0",
