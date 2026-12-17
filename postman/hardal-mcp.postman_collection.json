@@ -67,6 +67,30 @@
       ]
     },
     {
+      "name": "OpenAI apps challenge",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/.well-known/openai-apps-challenge",
+        "description": "Domain verification token for the OpenAI app panel. 404 when OPENAI_APPS_CHALLENGE_TOKEN is not set, so the test passes only where it is set (production)."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"returns the verification token as plain text\", () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(pm.response.headers.get(\"Content-Type\")).to.match(/^text\\/plain/);",
+              "  pm.expect(pm.response.text()).to.not.be.empty;",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
       "name": "Initialize",
       "request": {
         "method": "POST",

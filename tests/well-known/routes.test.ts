@@ -42,3 +42,24 @@ describe("protected-resource metadata", () => {
     expect(response.status).toBe(404);
   });
 });
+
+describe("OpenAI apps domain challenge", () => {
+  const challengePath = "/.well-known/openai-apps-challenge";
+
+  it("returns the configured token as plain text", async () => {
+    const response = await createWellKnownRoutes({
+      resource: "https://mcp.test",
+      issuer,
+      metadataPath,
+      openaiAppsChallengeToken: "challenge-token",
+    }).handle(new Request(`http://localhost${challengePath}`));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toStartWith("text/plain");
+    expect(await response.text()).toBe("challenge-token");
+  });
+
+  it("is not served when no token is configured", async () => {
+    const response = await get("https://mcp.test", challengePath);
+    expect(response.status).toBe(404);
+  });
+});
