@@ -26,6 +26,8 @@ export const envSchema = z.object({
   POSTHOG_ENABLED: z.enum(["true", "false"]).default("false"),
   POSTHOG_PROJECT_TOKEN: z.string().optional(),
   POSTHOG_HOST: z.string().url().default("https://eu.i.posthog.com"),
+
+  OPENAI_APPS_CHALLENGE_TOKEN: z.string().optional(),
 });
 
 export type AppConfig = ReturnType<typeof loadEnv>;
@@ -80,5 +82,6 @@ export function loadEnv() {
       projectToken: env.POSTHOG_PROJECT_TOKEN || undefined,
       host: env.POSTHOG_HOST,
     },
+    openaiAppsChallengeToken: env.OPENAI_APPS_CHALLENGE_TOKEN || undefined,
   };
 }
