@@ -12,6 +12,7 @@ export const envSchema = z.object({
   MCP_REPORTS_TENANT_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(2).default(600),
   MCP_TOOL_DEADLINE_MS: z.coerce.number().int().min(1000).default(20_000),
   MCP_BEACON_AUTH_TIMEOUT_MS: z.coerce.number().int().min(100).default(5_000),
+  MCP_PREAUTH_MAX_IN_FLIGHT: z.coerce.number().int().min(1).default(8),
   MCP_CONCURRENCY_WAIT_MS: z.coerce.number().int().min(0).default(2_000),
   MCP_TENANT_MAX_IN_FLIGHT: z.coerce.number().int().min(1).default(3),
   MCP_USER_MAX_IN_FLIGHT: z.coerce.number().int().min(1).default(2),
@@ -71,6 +72,7 @@ export function loadEnv() {
       mcpResource: env.MCP_RESOURCE,
       reportsApiResource: env.REPORTS_API_RESOURCE,
       authTimeoutMs: env.MCP_BEACON_AUTH_TIMEOUT_MS,
+      preAuthMaxInFlight: env.MCP_PREAUTH_MAX_IN_FLIGHT,
       protectedResourceMetadataPath: "/.well-known/oauth-protected-resource",
     },
     serviceIdentity: {
