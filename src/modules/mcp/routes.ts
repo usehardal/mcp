@@ -4,6 +4,7 @@ import { Elysia } from "elysia";
 import { config } from "../../config";
 import { logger } from "../../common/logger";
 import { bearerChallenge } from "../../oauth/challenge";
+import { REPORTS_READ_SCOPE } from "../../oauth/constants";
 import { introspectToken, type IntrospectionResult } from "../../oauth/introspection";
 import { createMcpServer } from "../../mcp/server";
 
@@ -51,6 +52,20 @@ export const mcpRoutes = new Elysia().all("/", async ({ request, body }) => {
 
   if (introspection.resource !== config.oauth.mcpResource) {
     return unauthorized("The token was not issued for the MCP server.");
+  }
+
+  if (!introspection.scopes.includes(REPORTS_READ_SCOPE)) {
+    const description = `The token is missing the required ${REPORTS_READ_SCOPE} scope.`;
+    return new Response(
+      JSON.stringify({ error: "insufficient_scope", error_description: description }),
+      {
+        status: 403,
+        headers: {
+          "Content-Type": "application/json",
+          "WWW-Authenticate": bearerChallenge({ code: "insufficient_scope", description }),
+        },
+      },
+    );
   }
 
   const authInfo: AuthInfo = {
