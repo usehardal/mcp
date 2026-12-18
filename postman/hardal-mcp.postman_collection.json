@@ -11,6 +11,11 @@
       "description": "Origin of the MCP server. Production: https://mcp.hardal.ai"
     },
     {
+      "key": "museChallengeToken",
+      "value": "",
+      "description": "Meta Muse challenge token, the value of MUSE_CHALLENGE_TOKEN on the server."
+    },
+    {
       "key": "accessToken",
       "value": "",
       "description": "Beacon access token issued for MCP_RESOURCE. Supply it from an environment; never store it in this file."
@@ -84,6 +89,30 @@
               "  pm.response.to.have.status(200);",
               "  pm.expect(pm.response.headers.get(\"Content-Type\")).to.match(/^text\\/plain/);",
               "  pm.expect(pm.response.text()).to.not.be.empty;",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Meta Muse challenge",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/.well-known/muse-challenge/{{museChallengeToken}}",
+        "description": "Domain verification file for the Meta Muse connector. 404 when MUSE_CHALLENGE_TOKEN is not set or differs from museChallengeToken, so the test passes only where it is set (production)."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"returns muse-challenge=<token> as plain text\", () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(pm.response.headers.get(\"Content-Type\")).to.match(/^text\\/plain/);",
+              "  pm.expect(pm.response.text()).to.equal(`muse-challenge=${pm.variables.get(\"museChallengeToken\")}`);",
               "});"
             ]
           }

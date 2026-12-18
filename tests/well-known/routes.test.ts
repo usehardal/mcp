@@ -63,3 +63,34 @@ describe("OpenAI apps domain challenge", () => {
     expect(response.status).toBe(404);
   });
 });
+
+describe("Meta Muse domain challenge", () => {
+  const token = "muse-token";
+
+  it("returns muse-challenge=<token> as plain text at the token's path", async () => {
+    const response = await createWellKnownRoutes({
+      resource: "https://mcp.test",
+      issuer,
+      metadataPath,
+      museChallengeToken: token,
+    }).handle(new Request(`http://localhost/.well-known/muse-challenge/${token}`));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toStartWith("text/plain");
+    expect(await response.text()).toBe(`muse-challenge=${token}`);
+  });
+
+  it("does not answer for another token", async () => {
+    const response = await createWellKnownRoutes({
+      resource: "https://mcp.test",
+      issuer,
+      metadataPath,
+      museChallengeToken: token,
+    }).handle(new Request("http://localhost/.well-known/muse-challenge/other"));
+    expect(response.status).toBe(404);
+  });
+
+  it("is not served when no token is configured", async () => {
+    const response = await get("https://mcp.test", `/.well-known/muse-challenge/${token}`);
+    expect(response.status).toBe(404);
+  });
+});

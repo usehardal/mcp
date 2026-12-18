@@ -8,6 +8,7 @@ type ProtectedResourceOptions = {
   issuer: string;
   metadataPath: string;
   openaiAppsChallengeToken?: string;
+  museChallengeToken?: string;
 };
 
 export function createWellKnownRoutes({
@@ -15,6 +16,7 @@ export function createWellKnownRoutes({
   issuer,
   metadataPath,
   openaiAppsChallengeToken,
+  museChallengeToken,
 }: ProtectedResourceOptions) {
   const protectedResourceMetadata = () => ({
     resource,
@@ -32,6 +34,13 @@ export function createWellKnownRoutes({
       () => new Response(openaiAppsChallengeToken, { headers: { "content-type": "text/plain" } }),
     );
   }
+  // Meta checks that we own this domain before it reviews the Meta Muse connector.
+  if (museChallengeToken) {
+    routes.get(
+      `/.well-known/muse-challenge/${museChallengeToken}`,
+      () => new Response(`muse-challenge=${museChallengeToken}`, { headers: { "content-type": "text/plain" } }),
+    );
+  }
   return routes;
 }
 
@@ -40,4 +49,5 @@ export const wellKnownRoutes = createWellKnownRoutes({
   issuer: config.oauth.issuer,
   metadataPath: config.oauth.protectedResourceMetadataPath,
   openaiAppsChallengeToken: config.openaiAppsChallengeToken,
+  museChallengeToken: config.museChallengeToken,
 });
