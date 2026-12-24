@@ -1,3 +1,4 @@
+import { marked } from "marked";
 import { searchPublicTopic } from "./docs-reader";
 
 const origin = "https://docs.usehardal.com";
@@ -79,31 +80,33 @@ export function createDocsSearch(request: RequestDocs = fetch, now = Date.now, l
     const pages = currentPages(await read(indexUrl));
     if (!pages.length) return null;
     const hits = await lookup(keywords, request);
-    const hit = hits.find(item => item.version === "Current" && item.content.trim() && pages.some(page => page.url === item.parent_url)
+    const candidates = hits.filter(item => item.version === "Current" && item.content.trim() && pages.some(page => page.url === item.parent_url)
       && item.url.split("#")[0] === item.parent_url && !/internal-faq/i.test(item.content));
-    const page = pages.find(candidate => candidate.url === hit?.parent_url);
-    if (!page || !hit) return null;
-    const markdown = await read(page.url + ".md");
-    const heading = /^# (.+)$/m.exec(markdown);
-    if (!heading || /internal|legacy|private/i.test(heading[1] ?? "")) return null;
-    const content = markdown.slice(heading.index).trim();
-    if (/internal-faq/i.test(content) || !markdown.slice(heading.index + heading[0].length).trim()) return null;
-    const anchor = hit.url.slice(page.url.length);
-    let section = content;
-    if (anchor) {
-      const match = [...content.matchAll(/^#{1,6} (.+)$/gm)].find(section => {
-        const slug = section[1]?.trim().toLowerCase().replace(/[^\w\s-]/g, "").replace(/\s+/g, "-");
-        return slug && "#" + slug === anchor;
-      });
-      if (!match) return null;
-      const level = match[0].indexOf(" ");
-      const tail = content.slice(match.index + match[0].length);
-      const next = new RegExp("^#{1," + level + "} ", "m").exec(tail);
-      const body = tail.slice(0, next?.index).trimEnd();
-      if (!body.trim()) return null;
-      section = match[0] + body;
+    const page = pages.find(candidate => candidate.url === candidates[0]?.parent_url);
+    if (!page) return null;
+    // Parse top-level blocks only. Code samples may contain Markdown-like headings.
+    const blocks = marked.lexer(await read(page.url + ".md"));
+    const start = blocks.findIndex(block => block.type === "heading" && block.depth === 1);
+    const title = blocks[start];
+    if (title?.type !== "heading" || /internal|legacy|private/i.test(title.text)) return null;
+    const guide = blocks.slice(start);
+    if (guide.some(block => /internal-faq/i.test(block.raw))) return null;
+
+    // Keep the two-read budget even when the first result points to a deleted section.
+    for (const hit of candidates) {
+      if (hit.parent_url !== page.url) continue;
+      const anchor = hit.url.slice(page.url.length);
+      const index = anchor ? guide.findIndex(block => block.type === "heading" &&
+        "#" + block.text.trim().toLowerCase().replace(/[^\w\s-]/g, "").replace(/\s+/g, "-") === anchor) : 0;
+      const heading = guide[index];
+      if (heading?.type !== "heading") continue;
+      const section = guide.slice(index + 1);
+      const next = anchor ? section.findIndex(block => block.type === "heading" && block.depth <= heading.depth) : -1;
+      const body = section.slice(0, next < 0 ? undefined : next).map(block => block.raw).join("");
+      if (!body.trim()) continue;
+      const text = (heading.raw + body).trim();
+      return { title: page.title, url: hit.url, excerpt: text.slice(0, excerptLimit), truncated: text.length > excerptLimit };
     }
-    // The index can lag behind edits. Only quote text from the current page.
-    return { title: page.title, url: hit.url, excerpt: section.slice(0, excerptLimit), truncated: section.length > excerptLimit };
+    return null;
   };
 }

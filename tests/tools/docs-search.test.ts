@@ -126,3 +126,25 @@ test("never cites the following section for an empty heading", async () => {
     expect((await search("web"))?.excerpt).toBe(body ? "## Install\nInstructions" : undefined);
   }
 });
+
+test("tries later sections of the same guide without fetching another page", async () => {
+  const url = root + "/setup/web";
+  let reads = 0;
+  const search = createDocsSearch(async target => {
+    reads++;
+    return plain(target === index ? catalog : "# Web\n## Setup\nCurrent steps");
+  }, Date.now, async () => ["removed", "setup"].map(anchor => ({
+    version: "Current", url: url + "#" + anchor, parent_url: url, content: "Result",
+  })));
+  expect(await search("web")).toMatchObject({ url: url + "#setup", excerpt: "## Setup\nCurrent steps" });
+  expect(reads).toBe(2);
+});
+
+test("a shell comment cannot create or truncate a section", async () => {
+  const url = root + "/setup/web";
+  const section = "## Install\n~~~sh\n# Example\nrun\n~~~\nVerify";
+  const article = "# Web\n```sh\n# Install\n```\n" + section + "\n## Next\nStop";
+  const search = createDocsSearch(async target => plain(target === index ? catalog : article),
+    Date.now, async () => [{ version: "Current", url: url + "#install", parent_url: url, content: "Old" }]);
+  expect((await search("web"))?.excerpt).toBe(section);
+});
