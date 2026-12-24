@@ -1,3 +1,5 @@
+import { searchPublicTopic } from "./docs-reader";
+
 const origin = "https://docs.usehardal.com";
 const indexUrl = origin + "/llms.txt";
 // Refresh edited guides within five minutes without polling on every lookup.
@@ -11,7 +13,10 @@ const requestTimeoutMs = 4000;
 // Keep each citation bounded and flag longer pages for reading at the source.
 const excerptLimit = 8000;
 
-type Page = { title: string; url: string; description: string };
+// Bound outbound input to a short search phrase rather than a conversation transcript.
+const maxTopicLength = 160;
+
+type Page = { title: string; url: string };
 
 function currentPages(index: string): Page[] {
   const pages = new Map<string, Page>();
@@ -21,31 +26,12 @@ function currentPages(index: string): Page[] {
     if (!current) continue;
     const match = /^- \[([^\]]+)\]\(https:\/\/docs\.usehardal\.com\/((?:[a-z0-9_-]+\/)*[a-z0-9_-]+)\.md\)(?:: (.*))?$/.exec(line);
     if (!match) continue;
-    const [, title, path, description] = match;
+    const [, title, path] = match;
     if (!title || !path || /(?:internal|legacy|private|roadmap)/i.test(path + " " + title)) continue;
     const url = origin + "/" + path;
-    pages.set(url, { title, url, description: description ?? "" });
+    pages.set(url, { title, url });
   }
   return [...pages.values()];
-}
-
-function terms(text: string) {
-  return new Set(text.toLowerCase().match(/[a-z0-9]{2,}/g) ?? []);
-}
-
-function rank(pages: Page[], query: string) {
-  const words = terms(query);
-  for (const word of ["how", "is", "do", "does", "the", "in", "to", "of", "what", "hardal", "my", "and", "for"]) words.delete(word);
-  return pages.map(page => {
-    const title = terms(page.title);
-    const description = terms(page.description);
-    let score = 0;
-    for (const word of words) {
-      if (title.has(word)) score += 4;
-      if (description.has(word)) score++;
-    }
-    return { page, score };
-  }).filter(hit => hit.score > 0).sort((a, b) => b.score - a.score)[0]?.page;
 }
 
 type RequestDocs = (url: string, init: RequestInit) => Promise<Response>;
@@ -74,7 +60,7 @@ async function readText(url: string, request: RequestDocs) {
 }
 
 // Only index-selected URLs reach the cache. A user query is never a URL or a cache key.
-export function createDocsSearch(request: RequestDocs = fetch, now = Date.now) {
+export function createDocsSearch(request: RequestDocs = fetch, now = Date.now, lookup = searchPublicTopic) {
   const cache = new Map<string, { expires: number; value: Promise<string> }>();
   function read(url: string) {
     const hit = cache.get(url);
@@ -89,14 +75,35 @@ export function createDocsSearch(request: RequestDocs = fetch, now = Date.now) {
   }
 
   return async function searchDocs(keywords: string) {
-    if (/internal|legacy|private|https?:/i.test(keywords) || !keywords.trim() || keywords.length > 160) return null;
-    const page = rank(currentPages(await read(indexUrl)), keywords);
-    if (!page) return null;
+    if (/internal|legacy|private|https?:/i.test(keywords) || !keywords.trim() || keywords.length > maxTopicLength) return null;
+    const pages = currentPages(await read(indexUrl));
+    if (!pages.length) return null;
+    const hits = await lookup(keywords, request);
+    const hit = hits.find(item => item.version === "Current" && item.content.trim() && pages.some(page => page.url === item.parent_url)
+      && item.url.split("#")[0] === item.parent_url && !/internal-faq/i.test(item.content));
+    const page = pages.find(candidate => candidate.url === hit?.parent_url);
+    if (!page || !hit) return null;
     const markdown = await read(page.url + ".md");
     const heading = /^# (.+)$/m.exec(markdown);
     if (!heading || /internal|legacy|private/i.test(heading[1] ?? "")) return null;
     const content = markdown.slice(heading.index).trim();
-    if (content.includes("internal-faq") || !markdown.slice(heading.index + heading[0].length).trim()) return null;
-    return { title: page.title, url: page.url, excerpt: content.slice(0, excerptLimit), truncated: content.length > excerptLimit };
+    if (/internal-faq/i.test(content) || !markdown.slice(heading.index + heading[0].length).trim()) return null;
+    const anchor = hit.url.slice(page.url.length);
+    let section = content;
+    if (anchor) {
+      const match = [...content.matchAll(/^#{1,6} (.+)$/gm)].find(section => {
+        const slug = section[1]?.trim().toLowerCase().replace(/[^\w\s-]/g, "").replace(/\s+/g, "-");
+        return slug && "#" + slug === anchor;
+      });
+      if (!match) return null;
+      const level = match[0].indexOf(" ");
+      const tail = content.slice(match.index + match[0].length);
+      const next = new RegExp("^#{1," + level + "} ", "m").exec(tail);
+      const body = tail.slice(0, next?.index).trimEnd();
+      if (!body.trim()) return null;
+      section = match[0] + body;
+    }
+    // The index can lag behind edits. Only quote text from the current page.
+    return { title: page.title, url: hit.url, excerpt: section.slice(0, excerptLimit), truncated: section.length > excerptLimit };
   };
 }

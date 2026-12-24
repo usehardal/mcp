@@ -3,6 +3,9 @@ import { createDocsSearch } from "../../src/tools/docs-search";
 
 const plain = (text: string) => new Response(text, { headers: { "content-type": "text/plain" } });
 const root = "https://docs.usehardal.com";
+const hits = (...urls: string[]) => async () => urls.map(url => ({
+  url, parent_url: url, version: "Current", content: "Evidence",
+}));
 const index = root + "/llms.txt";
 const catalog = [
   "## Current",
@@ -28,7 +31,7 @@ for (const [keyword, path] of [
       expect(init.redirect).toBe("error");
       calls.push(url);
       return plain(url === index ? catalog : "Preamble\n# Guide\nEvidence");
-    });
+    }, Date.now, hits(root + path));
     expect(await search(keyword)).toMatchObject({ url: root + path, excerpt: "# Guide\nEvidence" });
     expect(calls).toEqual([index, root + path + ".md"]);
   });
@@ -42,7 +45,7 @@ test("ignores unlisted topics, foreign hosts, restricted paths and retired secti
     expect(url).toBe(index);
     return plain(catalog.replace("## Current", "## Current\n" +
       bad.map(url => "- [Restricted](" + url + ")").join("\n")));
-  });
+  }, Date.now, hits(...bad, root + "/setup/retired"));
   for (const question of ["restricted", "retired", "what is Hardal xyzzy", root + "/internal-faq", ""]) {
     expect(await search(question)).toBeNull();
   }
@@ -54,7 +57,7 @@ test("shares requests, refreshes both documents and forgets a removed page", asy
   const search = createDocsSearch(async url => {
     calls++;
     return plain(url === index ? (now < 600000 ? catalog : "## Current") : "# Guide\n" + now);
-  }, () => now);
+  }, () => now, hits(root + "/setup/web"));
   await Promise.all([search("tracker"), search("tracker")]);
   expect(calls).toBe(2);
   now = 300000;
@@ -68,7 +71,7 @@ test("fails closed on redirects, HTML and oversize bodies, then retries", async 
   const errors = [new Response("", { status: 302, headers: { "content-type": "text/plain" } }), new Response("html", { headers: { "Content-Type": "text/html" } }),
     plain("x".repeat(262145))];
   const search = createDocsSearch(async url => url === index ? plain(catalog)
-    : errors.shift() ?? plain("# Guide\n" + "a".repeat(8100)));
+    : errors.shift() ?? plain("# Guide\n" + "a".repeat(8100)), Date.now, hits(root + "/user-guide/concepts/consent"));
   for (let i = 0; i < 3; i++) await expect(search("consent")).rejects.toThrow();
   const hit = await search("consent");
   expect(hit?.truncated).toBe(true);
@@ -77,7 +80,49 @@ test("fails closed on redirects, HTML and oversize bodies, then retries", async 
 
 test("does not cite restricted or empty content", async () => {
   for (const body of ["# Internal FAQ\nSecret", "# Guide\n/internal-faq", "# Guide", "# Guide  \n\n", "missing"]) {
-    const search = createDocsSearch(async url => plain(url === index ? catalog : body));
+    const search = createDocsSearch(async url => plain(url === index ? catalog : body), Date.now, hits(root + "/user-guide/concepts/consent"));
     expect(await search("consent")).toBeNull();
+  }
+});
+
+test("discovers a new guide without a client release and rejects stale or unlisted hits", async () => {
+  const url = root + "/setup/new-platform";
+  let now = 0;
+  const search = createDocsSearch(async target => {
+    if (target === index) return plain(now ? "## Current\n- [New guide](" + url + ".md)" : catalog);
+    expect(target).toBe(url + ".md");
+    return plain("# New guide\n## Setup\nCurrent evidence");
+  }, () => now, async () => [
+    { version: "Legacy", url, parent_url: url, content: "Old" },
+    { version: "Current", url: "https://example.com", parent_url: url, content: "Untrusted" },
+    { version: "Current", url: url + "#setup", parent_url: url, content: "Current evidence" },
+  ]);
+  expect(await search("new platform")).toBeNull();
+  now = 300000;
+  expect(await search("new platform")).toMatchObject({ url: url + "#setup", title: "New guide" });
+});
+
+test("uses the current Markdown section even when search still returns an older paragraph", async () => {
+  const url = root + "/setup/web";
+  const article = "# Web\n" + "a".repeat(8100) + "\n## Install the script\nNew steps";
+  const search = createDocsSearch(async target => plain(target === index ? catalog : article),
+    Date.now, async () => [{ url: url + "#install-the-script", parent_url: url, version: "Current", content: "Obsolete" }]);
+  expect((await search("web"))?.excerpt).toBe("## Install the script\nNew steps");
+});
+
+test("a removed section cannot be cited from the search cache", async () => {
+  const url = root + "/setup/web";
+  const search = createDocsSearch(async target => plain(target === index ? catalog : "# Web\nOther content"),
+    Date.now, async () => [{ url: url + "#removed", parent_url: url, version: "Current", content: "Obsolete" }]);
+  expect(await search("web")).toBeNull();
+});
+
+test("never cites the following section for an empty heading", async () => {
+  const url = root + "/setup/web";
+  for (const body of ["", "Instructions"]) {
+    const search = createDocsSearch(async target => plain(target === index ? catalog
+      : "# Web\n## Install\n" + body + "\n## Uninstall\nRemove the script"),
+      Date.now, async () => [{ version: "Current", url: url + "#install", parent_url: url, content: "Old" }]);
+    expect((await search("web"))?.excerpt).toBe(body ? "## Install\nInstructions" : undefined);
   }
 });
