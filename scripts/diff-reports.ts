@@ -54,6 +54,27 @@ function fields(doc: Document, operation: Item) {
   return result;
 }
 
+function queryContract(doc: Document, param: Item) {
+  // Include each reachable target once, even when a schema refers back to itself.
+  const refs = new Map<string, Item>();
+  function visit(value: unknown) {
+    if (Array.isArray(value)) return value.forEach(visit);
+    if (!value || typeof value !== "object") return;
+    const item = object.parse(value);
+    if (typeof item.$ref === "string" && !refs.has(item.$ref)) {
+      const target = resolve(doc, item, "schemas");
+      refs.set(item.$ref, target);
+      visit(target);
+    }
+    Object.values(item).forEach(visit);
+  }
+  const schema = param.schema ? resolve(doc, param.schema, "schemas") : undefined;
+  visit(schema);
+  const style = param.style ?? "form";
+  const explode = param.explode ?? (style === "form");
+  return { required: Boolean(param.required), style, explode, schema, refs };
+}
+
 function reports(input: unknown) {
   const doc = document.parse(input);
   const routes = new Map<string, { auth: unknown; query: Map<string, Item>; fields: Set<string> }>();
@@ -69,8 +90,7 @@ function reports(input: unknown) {
       for (const raw of z.array(object).parse(owner.parameters ?? [])) {
         const param = resolve(doc, raw, "parameters");
         if (param.in === "query") {
-          const schema = param.schema ? resolve(doc, param.schema, "schemas") : undefined;
-          query.set(z.string().parse(param.name), { ...param, schema });
+          query.set(z.string().parse(param.name), queryContract(doc, param));
         }
       }
     }
@@ -96,7 +116,7 @@ export function diffReports(pinned: unknown, candidate: unknown) {
       const previous = old.query.get(field);
       if (!previous) {
         changes.push({ path, change: param.required ? "required-query-added" : "optional-query-added", field });
-      } else if (Boolean(previous.required) !== Boolean(param.required) || !isDeepStrictEqual(previous.schema, param.schema)) {
+      } else if (!isDeepStrictEqual(previous, param)) {
         changes.push({ path, change: "query-changed", field });
       }
     }

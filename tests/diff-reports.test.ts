@@ -83,3 +83,35 @@ test("compares effective query parameters and rejects unresolved references offl
   next.paths[path].get.parameters.push({ $ref: "other.json#/missing" });
   expect(() => diffReports(snapshot, next)).toThrow();
 });
+
+const eventNames = {
+  name: "metricEventNames", in: "query",
+  schema: { type: "array", items: { $ref: "#/components/schemas/EventName" } },
+};
+
+function withEvents(options = {}, schemas: Record<string, unknown> = { EventName: { type: "string" } }) {
+  const parameters = [...get.parameters, { ...eventNames, ...options }];
+  return {
+    ...snapshot,
+    components: { ...snapshot.components, schemas: { ...snapshot.components.schemas, ...schemas } },
+    paths: { [path]: { get: { ...get, parameters } } },
+  };
+}
+
+const eventChange = [{ path, change: "query-changed", field: "metricEventNames" }];
+
+test("compares effective query serialization including style-specific explode defaults", () => {
+  expect(diffReports(withEvents(), withEvents({ style: "form", explode: true }))).toEqual([]);
+  expect(diffReports(withEvents(), withEvents({ explode: false }))).toEqual(eventChange);
+  const pipe = withEvents({ style: "pipeDelimited" });
+  expect(diffReports(withEvents({ explode: false }), pipe)).toEqual(eventChange);
+  expect(diffReports(pipe, withEvents({ style: "pipeDelimited", explode: false }))).toEqual([]);
+});
+
+test("detects nested constraint changes, validates missing targets and handles cycles", () => {
+  const shorter = withEvents({}, { EventName: { type: "string", maxLength: 20 } });
+  expect(diffReports(withEvents(), shorter)).toEqual(eventChange);
+  expect(() => diffReports(withEvents(), withEvents({}, {}))).toThrow();
+  const recursive = withEvents({}, { EventName: eventNames.schema });
+  expect(diffReports(recursive, recursive)).toEqual([]);
+});
