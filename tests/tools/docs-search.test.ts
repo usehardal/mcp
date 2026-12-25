@@ -148,3 +148,25 @@ test("a shell comment cannot create or truncate a section", async () => {
     Date.now, async () => [{ version: "Current", url: url + "#install", parent_url: url, content: "Old" }]);
   expect((await search("web"))?.excerpt).toBe(section);
 });
+
+async function expectGuideAfter(topic: string, first: string) {
+  const guide = root + "/user-guide/metrics";
+  const calls: string[] = [];
+  const pages = catalog.replace("## Current", "## Current\n- [Other](" + first + ".md)");
+  const search = createDocsSearch(async target => {
+    calls.push(target);
+    return plain(target === index ? pages : "# Metrics\n## Sessions\nDuration");
+  }, Date.now, async () => [
+    { version: "Current", url: first + "#old-anchor", parent_url: first, content: "Update" },
+    { version: "Current", url: guide + "#sessions", parent_url: guide, content: "Duration" },
+  ]);
+  expect(await search(topic)).toMatchObject({ url: guide + "#sessions", excerpt: "## Sessions\nDuration" });
+  expect(calls).toEqual([index, guide + ".md"]);
+}
+
+test("a changelog hit cannot hide the next guide", () => expectGuideAfter("session duration", root + "/changelog"));
+
+test.each(["exclude internal traffic", "private browsing", "migrate legacy tracker"])(
+  "finds a public guide for %s without reading restricted pages",
+  topic => expectGuideAfter(topic, root + "/internal-faq"),
+);

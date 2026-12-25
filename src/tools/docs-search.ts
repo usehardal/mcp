@@ -29,6 +29,8 @@ function currentPages(index: string): Page[] {
     if (!match) continue;
     const [, title, path] = match;
     if (!title || !path || /(?:internal|legacy|private|roadmap)/i.test(path + " " + title)) continue;
+    // Changelog anchors do not reliably map to Markdown headings. Reserve the page read for guides.
+    if (path === "changelog") continue;
     const url = origin + "/" + path;
     pages.set(url, { title, url });
   }
@@ -76,7 +78,7 @@ export function createDocsSearch(request: RequestDocs = fetch, now = Date.now, l
   }
 
   return async function searchDocs(keywords: string) {
-    if (/internal|legacy|private|https?:/i.test(keywords) || !keywords.trim() || keywords.length > maxTopicLength) return null;
+    if (/https?:/i.test(keywords) || !keywords.trim() || keywords.length > maxTopicLength) return null;
     const pages = currentPages(await read(indexUrl));
     if (!pages.length) return null;
     const hits = await lookup(keywords, request);
