@@ -7,7 +7,7 @@ const workflow = z.strictObject({
   prerequisites: text,
   requiredEvidence: text,
 });
-const setup = z.strictObject({
+export const setup = z.strictObject({
   clarification: text,
   workflows: z.record(z.string().regex(/^[a-z]+(?:-[a-z]+)*$/).refine(key => !["constructor", "prototype"].includes(key)), workflow)
     .refine(value => Object.keys(value).length > 0),
@@ -27,14 +27,14 @@ const skill = z.strictObject({
   && Object.values(entry.setup?.workflows ?? {}).every(item => entry.references.includes(item.reference)));
 
 const sha = z.string().regex(/^[a-f0-9]{40}$/);
-const catalog = z.strictObject({
+export const catalog = z.strictObject({
   schemaVersion: z.literal(1),
   revision: sha,
   skills: z.array(skill).refine(entries => unique(entries.map(entry => entry.name))),
 });
 
-type RequestGitHub = (url: string, init: RequestInit) => Promise<Response>;
-const repository = "https://api.github.com/repos/usehardal/hardal-skills";
+export type RequestGitHub = (url: string, init: RequestInit) => Promise<Response>;
+export const repository = "https://api.github.com/repos/usehardal/hardal-skills";
 const mainRef = z.object({
   ref: z.literal("refs/heads/main"),
   object: z.object({ type: z.literal("commit"), sha }),
@@ -48,7 +48,7 @@ const ancestor = z.object({
 
 // Check once per snapshot lookup, never per file. Pin both sides so main
 // moving during the comparison cannot change the commit being verified.
-async function onMain(revision: string, request: RequestGitHub) {
+export async function onMain(revision: string, request: RequestGitHub) {
   // Limit both metadata reads together to a quarter of the default 20s
   // tool budget, leaving time for the guide itself on a rollback.
   const signal = AbortSignal.timeout(5000);
