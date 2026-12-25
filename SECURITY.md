@@ -32,6 +32,12 @@ person or an AI reviewer. `REVIEW.md` sets the priorities.
   Beacon is the authority on tenant access and quotas; its responses are
   size-capped, and its error detail reaches the client only as a short code.
 
+- **Skills release history.** The catalog reader checks only the public
+  `usehardal/hardal-skills` main ref and commit comparison on `api.github.com`.
+  Both reads must reject redirects, use a shared deadline and carry no
+  credentials, tenant information or user input. Treat unavailable history
+  as unverified. Ancestry alone does not authenticate the file contents.
+
 ## What to flag
 
 Most severe first.
@@ -45,8 +51,10 @@ Most severe first.
    `grantedTenantId` in `src/tools/output/result.ts`.
 4. The user's token sent anywhere instead of exchanged, or an MCP token
    accepted for the Reports API.
-5. Calls to Sirius, ClickHouse, Beacon's internal APIs or any URL not built by
-   `buildUrl` in `src/reports/client.ts`.
+5. Calls to Sirius, ClickHouse, Beacon's internal APIs or any report URL not built
+   by `buildUrl` in `src/reports/client.ts`. Flag all other outbound URLs
+   outside that builder except the two constrained Skills history reads
+   above. Flag any relaxation of their host, path or credential restrictions.
 6. Tool input in a URL path. `buildUrl` appends the path to
    `REPORTS_API_RESOURCE`, and `%2e%2e` segments climb out of `/v1` even after
    `encodeURIComponent`. A path segment from input must be a schema-validated
