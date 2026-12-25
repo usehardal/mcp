@@ -170,3 +170,100 @@ test.each(["exclude internal traffic", "private browsing", "migrate legacy track
   "finds a public guide for %s without reading restricted pages",
   topic => expectGuideAfter(topic, root + "/internal-faq"),
 );
+
+test("offers indexed choices for duplicate names and quotes the intended section beyond the first excerpt", async () => {
+  const guide = root + "/setup/web";
+  const other = root + "/api/web";
+  const pages = catalog.replace("## Legacy", "- [Web Setup](" + other + ".md)\n## Legacy");
+  const topics: string[] = [];
+  const search = createDocsSearch(async url => {
+    if (url === index) return plain(pages);
+    expect(url).toBe(guide + ".md");
+    return plain("# Setup\n" + "x".repeat(8100) + "\n## Verify\nCurrent evidence\n## Next\nDifferent");
+  }, Date.now, async title => {
+    topics.push(title);
+    return hits(other, guide + "#stale")();
+  });
+  const options = await search.browse("Web Setup");
+  expect(options.topics.map(item => item.path)).toEqual(["setup/web", "api/web"]);
+  expect(options.reference).toBeNull();
+  const page = await search.browse("setup/web");
+  expect(page.reference).toMatchObject({ url: guide, truncated: true, headings: ["Setup", "Verify", "Next"] });
+  const detail = await search.browse("setup/web", "Verify");
+  expect(detail.reference).toMatchObject({ url: guide, excerpt: "## Verify\nCurrent evidence" });
+  expect((await search.browse("setup/web", "stale")).reference).toBeNull();
+  expect(topics).toEqual(["Web Setup"]);
+});
+
+test("only current public selections survive index changes and ambiguous headings", async () => {
+  let now = 0;
+  const current = catalog.replace("## Legacy", "- [Private](" + root + "/private.md)\n## Legacy");
+  const { browse } = createDocsSearch(async url => plain(url === index ? now ? "## Current" : current
+    : "# Web Setup\n## Step\nA\n## Step\nB"), () => now, hits());
+  expect((await browse("")).topics).toHaveLength(4);
+  expect((await browse("setup/web", "Step")).reference).toBeNull();
+  expect((await browse("setup/retired")).reference).toBeNull();
+  expect((await browse("setup/web")).reference).not.toBeNull();
+  now = 300000;
+  expect((await browse("setup/web")).reference).toBeNull();
+});
+
+test("an exact path wins over another page's title", async () => {
+  const pages = "## Current\n- [Welcome](" + root + "/overview.md)\n- [Overview](" + root + "/other.md)";
+  const { browse } = createDocsSearch(async target => plain(target === index ? pages : "# Welcome\nEvidence"), Date.now, hits());
+  expect((await browse("overview")).reference?.url).toBe(root + "/overview");
+});
+
+test("an expired caller cannot start a later stage or cancel another caller's cached page", async () => {
+  const stop = new AbortController();
+  const calls: string[] = [];
+  const { browse } = createDocsSearch(async url => {
+    calls.push(url);
+    return plain(url === index ? catalog : "# Web\nEvidence");
+  }, Date.now, async () => {
+    stop.abort();
+    return [];
+  });
+  await expect(browse("setup/web", undefined, stop.signal)).rejects.toThrow();
+  expect(calls).toEqual([index]);
+  expect((await browse("setup/web")).reference?.title).toBe("Web Setup");
+  expect(calls).toEqual([index, root + "/setup/web.md"]);
+});
+
+test.each([
+  ["consent mode", "Consent & Privacy"],
+  ["mobile SDK", "Mobile Setup"],
+  ["purchase event", "Track a Purchase"],
+  ["invite user", "Invite a Member"],
+])("finds title words locally for %s", async (query, title) => {
+  const pages = "## Current\n- [" + title + "](" + root + "/guide.md)";
+  const { browse } = createDocsSearch(async url => plain(url === index ? pages : "# Guide\nBody"), Date.now, hits());
+  expect((await browse(query)).topics).toEqual([{ title, path: "guide" }]);
+});
+
+test("prefers a complete short page over the Reader's first section unless explicitly selected", async () => {
+  const url = root + "/setup/mcp";
+  const pages = "## Current\n- [Connect MCP](" + url + ".md)";
+  const body = "# Connect MCP\n## First\nShort\n## Second\n" + "x".repeat(4300);
+  const { browse } = createDocsSearch(async target => plain(target === index ? pages : body), Date.now,
+    async () => [{ version: "Current", url: url + "#first", parent_url: url, content: "Short" }]);
+  expect((await browse("setup/mcp")).reference).toMatchObject({ url, excerpt: body, truncated: false });
+  expect((await browse("setup/mcp", "First")).reference?.excerpt).toBe("## First\nShort");
+});
+
+test("Reader outage still allows verified Markdown but never a restricted page", async () => {
+  const { browse } = createDocsSearch(async target => plain(target === index ? catalog :
+    target.endsWith("/web.md") ? "# Web Setup\nGuide" : "# Private FAQ\nRestricted"), Date.now,
+    async () => { throw new Error("Reader unavailable"); });
+  expect((await browse("setup/web")).reference?.excerpt).toBe("# Web Setup\nGuide");
+  expect((await browse("acquisition")).reference).toBeNull();
+});
+
+test("the outline offers only headings that fit the section input", async () => {
+  const valid = "A".repeat(256);
+  const long = "B".repeat(257);
+  const { browse } = createDocsSearch(async url => plain(url === index ? catalog :
+    "# Setup\n## " + long + "\nDetails\n## " + valid + "\nEvidence"), Date.now, hits());
+  expect((await browse("setup/web")).reference?.headings).toEqual(["Setup", valid]);
+  expect((await browse("setup/web", valid)).reference?.excerpt).toContain("Evidence");
+});
