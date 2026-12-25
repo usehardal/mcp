@@ -16,12 +16,19 @@ const result = z.object({
 
 // Allow eight seconds for discovery and one search within the 20 s overall tool budget.
 // The caller must supply only a public documentation topic, never tenant or conversation data.
-export async function searchPublicTopic(topic: string, request: (url: string, init: RequestInit) => Promise<Response> = fetch) {
-  const signal = AbortSignal.timeout(8000);
+export async function searchPublicTopic(
+  topic: string,
+  request: (url: string, init: RequestInit) => Promise<Response> = fetch,
+  deadline?: AbortSignal,
+) {
+  const timeout = AbortSignal.timeout(8000);
+  const signal = deadline ? AbortSignal.any([deadline, timeout]) : timeout;
+  signal.throwIfAborted();
   const client = new Client({ name: "hardal-docs-reader", version: "1.0.0" });
   const transport = new StreamableHTTPClientTransport(new URL(endpoint), {
     fetch: async (url, init) => {
       if (String(url) !== endpoint || init?.method !== "POST") throw new Error("Unexpected docs request");
+      signal.throwIfAborted();
       const headers = new Headers(init.headers);
       headers.delete("authorization");
       headers.delete("cookie");

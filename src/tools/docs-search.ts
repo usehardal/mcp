@@ -28,7 +28,8 @@ function currentPages(index: string): Page[] {
     const match = /^- \[([^\]]+)\]\(https:\/\/docs\.usehardal\.com\/((?:[a-z0-9_-]+\/)*[a-z0-9_-]+)\.md\)(?:: (.*))?$/.exec(line);
     if (!match) continue;
     const [, title, path] = match;
-    if (!title || !path || /(?:internal|legacy|private|roadmap)/i.test(path + " " + title)) continue;
+    if (!title || title.length > maxTopicLength || !path || /(?:internal|legacy|private|roadmap)/i.test(path + " " + title)) continue;
+    if (/@|https?:|[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/i.test(title)) continue;
     // Changelog anchors do not reliably map to Markdown headings. Reserve the page read for guides.
     if (path === "changelog") continue;
     const url = origin + "/" + path;
@@ -77,7 +78,7 @@ export function createDocsSearch(request: RequestDocs = fetch, now = Date.now, l
     return value;
   }
 
-  return async function searchDocs(keywords: string) {
+  async function searchDocs(keywords: string) {
     if (/https?:/i.test(keywords) || !keywords.trim() || keywords.length > maxTopicLength) return null;
     const pages = currentPages(await read(indexUrl));
     if (!pages.length) return null;
@@ -86,6 +87,10 @@ export function createDocsSearch(request: RequestDocs = fetch, now = Date.now, l
       && item.url.split("#")[0] === item.parent_url && !/internal-faq/i.test(item.content));
     const page = pages.find(candidate => candidate.url === candidates[0]?.parent_url);
     if (!page) return null;
+    return cite(page, candidates.filter(hit => hit.parent_url === page.url).map(hit => hit.url));
+  }
+
+  async function cite(page: Page, urls: string[], selectedSection?: string) {
     // Parse top-level blocks only. Code samples may contain Markdown-like headings.
     const blocks = marked.lexer(await read(page.url + ".md"));
     const start = blocks.findIndex(block => block.type === "heading" && block.depth === 1);
@@ -95,20 +100,50 @@ export function createDocsSearch(request: RequestDocs = fetch, now = Date.now, l
     if (guide.some(block => /internal-faq/i.test(block.raw))) return null;
 
     // Keep the two-read budget even when the first result points to a deleted section.
-    for (const hit of candidates) {
-      if (hit.parent_url !== page.url) continue;
-      const anchor = hit.url.slice(page.url.length);
-      const index = anchor ? guide.findIndex(block => block.type === "heading" &&
+    const headings = guide.flatMap(block => block.type === "heading" ? [block.text] : []);
+    if (selectedSection && headings.filter(name => name === selectedSection).length !== 1) return null;
+    for (const url of urls) {
+      const anchor = url.slice(page.url.length);
+      const index = selectedSection ? guide.findIndex(block => block.type === "heading" && block.text === selectedSection)
+        : anchor ? guide.findIndex(block => block.type === "heading" &&
         "#" + block.text.trim().toLowerCase().replace(/[^\w\s-]/g, "").replace(/\s+/g, "-") === anchor) : 0;
       const heading = guide[index];
       if (heading?.type !== "heading") continue;
       const section = guide.slice(index + 1);
-      const next = anchor ? section.findIndex(block => block.type === "heading" && block.depth <= heading.depth) : -1;
+      const next = anchor || selectedSection ? section.findIndex(block => block.type === "heading" && block.depth <= heading.depth) : -1;
       const body = section.slice(0, next < 0 ? undefined : next).map(block => block.raw).join("");
       if (!body.trim()) continue;
       const text = (heading.raw + body).trim();
-      return { title: page.title, url: hit.url, excerpt: text.slice(0, excerptLimit), truncated: text.length > excerptLimit };
+      return { title: page.title, url, headings, excerpt: text.slice(0, excerptLimit), truncated: text.length > excerptLimit };
     }
     return null;
-  };
+  }
+
+  // Resolve the caller's selection locally. Only the canonical title from the
+  // current index can cross the Reader boundary, never a user-supplied query.
+  async function browse(query: string, section?: string, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const pages = currentPages(await read(indexUrl));
+    signal?.throwIfAborted();
+    const key = query.trim().toLowerCase();
+    const path = (page: Page) => page.url.slice(origin.length + 1);
+    const selected = pages.find(page => path(page) === key);
+    const exact = selected ? [selected] : pages.filter(page => page.title.toLowerCase() === key);
+    const matches = exact.length ? exact : pages.filter(page => page.title.toLowerCase().includes(key));
+    const page = matches[0];
+    if (!key || !page || matches.length > 1) {
+      return { topics: matches.map(item => ({ title: item.title, path: path(item) })), reference: null };
+    }
+    // A title may rank a different page first. Never switch the selected
+    // guide. A section chosen from its outline is resolved directly in Markdown.
+    const hits = section ? [] : await lookup(page.title, request, signal);
+    signal?.throwIfAborted();
+    const urls = hits.filter(hit => hit.version === "Current" && hit.parent_url === page.url
+      && hit.url.split("#")[0] === page.url && hit.content.trim() && !/internal-faq/i.test(hit.content))
+      .map(hit => hit.url);
+    const reference = await cite(page, [...urls, page.url], section);
+    return { topics: [], reference };
+  }
+
+  return Object.assign(searchDocs, { browse });
 }
