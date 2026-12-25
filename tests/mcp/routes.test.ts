@@ -64,6 +64,10 @@ async function callTool(token: string, name: string, args: Record<string, unknow
 }
 
 describe("POST / authentication", () => {
+  afterEach(() => {
+    mock.restore();
+  });
+
   it("rejects a request with no bearer token", async () => {
     introspectionResult = { active: false };
     const res = await post();
@@ -88,6 +92,32 @@ describe("POST / authentication", () => {
   it("accepts an active token issued for the MCP resource", async () => {
     introspectionResult = activeTokenFor(config.oauth.mcpResource);
     const res = await post({ authorization: "Bearer mcp-token" });
+    expect(res.status).toBe(200);
+  });
+
+  it.each([
+    ["empty scopes", []],
+    ["unrelated scopes", ["openid", "profile"]],
+  ])("rejects an active MCP token with %s before MCP dispatch", async (_label, scopes) => {
+    const upstream = spyOn(globalThis, "fetch");
+    introspectionResult = { ...activeTokenFor(config.oauth.mcpResource), scopes };
+    const res = await post({ authorization: "Bearer no-reports-scope-token" }, {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "get_overview", arguments: { tenantId } },
+    });
+    expect(res.status).toBe(403);
+    expect(res.headers.get("WWW-Authenticate")).toContain('error="insufficient_scope"');
+    const body = (await res.json()) as { error?: string; error_description?: string };
+    expect(body.error).toBe("insufficient_scope");
+    expect(body.error_description).toContain("reports:read");
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it("accepts reports:read alongside other scopes", async () => {
+    introspectionResult = { ...activeTokenFor(config.oauth.mcpResource), scopes: ["openid", "reports:read", "profile"] };
+    const res = await post({ authorization: "Bearer multi-scope-token" });
     expect(res.status).toBe(200);
   });
 });
