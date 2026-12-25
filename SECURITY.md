@@ -32,11 +32,14 @@ person or an AI reviewer. `REVIEW.md` sets the priorities.
   Beacon is the authority on tenant access and quotas; its responses are
   size-capped, and its error detail reaches the client only as a short code.
 
-- **Skills release history.** The catalog reader checks only the public
-  `usehardal/hardal-skills` main ref and commit comparison on `api.github.com`.
-  Both reads must reject redirects, use a shared deadline and carry no
-  credentials, tenant information or user input. Treat unavailable history
-  as unverified. Ancestry alone does not authenticate the file contents.
+- **Public Skills releases.** Limit GitHub reads to `usehardal/hardal-skills`.
+  On `api.github.com` read only Latest, the release tag, main ref and commit
+  comparison. Check the tag, asset digest and main ancestry. Only the fixed
+  catalog asset on `github.com` may redirect once to HTTPS on
+  `release-assets.githubusercontent.com`. Read declared files at that exact
+  SHA on `raw.githubusercontent.com`. Send no credentials, user input or
+  tenant data. Bound all responses and never execute downloaded files.
+  Hide guidance when access is revoked or a refresh fails.
 
 ## What to flag
 
@@ -53,7 +56,7 @@ Most severe first.
    accepted for the Reports API.
 5. Calls to Sirius, ClickHouse, Beacon's internal APIs or any report URL not built
    by `buildUrl` in `src/reports/client.ts`. Flag all other outbound URLs
-   outside that builder except the two constrained Skills history reads
+   outside that builder except the constrained Skills release reads
    above. Flag any relaxation of their host, path or credential restrictions.
 6. Tool input in a URL path. `buildUrl` appends the path to
    `REPORTS_API_RESOURCE`, and `%2e%2e` segments climb out of `/v1` even after
