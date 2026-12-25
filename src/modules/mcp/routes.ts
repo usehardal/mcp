@@ -4,7 +4,7 @@ import { Elysia } from "elysia";
 import { config } from "../../config";
 import { logger } from "../../common/logger";
 import { bearerChallenge } from "../../oauth/challenge";
-import { introspectToken, type IntrospectionResult } from "../../oauth/introspection";
+import { introspectToken as introspectTokenDefault, type IntrospectionResult } from "../../oauth/introspection";
 import { createMcpServer } from "../../mcp/server";
 
 const BEARER_SCHEME = /^Bearer\s+(\S+)$/i;
@@ -27,7 +27,8 @@ function unauthorized(description: string): Response {
   );
 }
 
-export const mcpRoutes = new Elysia().all("/", async ({ request, body }) => {
+export function createMcpRoutes(introspectToken: (token: string) => Promise<IntrospectionResult> = introspectTokenDefault) {
+  return new Elysia().all("/", async ({ request, body }) => {
   const token = bearerToken(request);
   if (!token) {
     return unauthorized("Authentication is required to use the Hardal MCP server.");
@@ -85,4 +86,7 @@ export const mcpRoutes = new Elysia().all("/", async ({ request, body }) => {
       headers: { "Content-Type": "application/json" },
     });
   }
-});
+  });
+}
+
+export const mcpRoutes = createMcpRoutes();
