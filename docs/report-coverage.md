@@ -6,7 +6,7 @@ For calendar reports, common scope means an authorized tenant, optional source, 
 
 | MCP tool and variant | Beacon operation | Supported inputs beyond common scope | Result |
 | --- | --- | --- | --- |
-| `search_docs` | None (public documentation) | Optional English title fragment or listed path in `query`, optional exact `section` | Topic choices or an untrusted excerpt with URL, headings and truncation flag. No tenant scope or report data. |
+| `search_docs` | None (public documentation) | Optional English title fragment or listed path in `query`, optional exact `section` | Title or keyword suggestions, or verified public Markdown with URL, headings and truncation flag. Full pages up to 8,000 characters take precedence over Reader suggestions. No tenant scope or report data. |
 | `get_context` | `GET /v1/workspace/access` | Limit, offset | Authorized tenants, organizations, sources and reporting currency (`null` when the tenant has none) |
 | `get_overview` overview | `GET /v1/reports/overview` | Interval, optional includeTrend, path, channel, marketing source, device, OS, country, city, event name | Scorecards, previous scorecards and aggregate time series (left out when `includeTrend` is false) |
 | `get_overview` realtime | `GET /v1/reports/realtime` | Tenant, optional source, window of 1 to 60 minutes | Rolling visitor, session and event counts |

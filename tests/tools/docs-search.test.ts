@@ -229,3 +229,41 @@ test("an expired caller cannot start a later stage or cancel another caller's ca
   expect((await browse("setup/web")).reference?.title).toBe("Web Setup");
   expect(calls).toEqual([index, root + "/setup/web.md"]);
 });
+
+test.each([
+  ["consent mode", "Consent & Privacy"],
+  ["mobile SDK", "Mobile Setup"],
+  ["purchase event", "Track a Purchase"],
+  ["invite user", "Invite a Member"],
+])("finds title words locally for %s", async (query, title) => {
+  const pages = "## Current\n- [" + title + "](" + root + "/guide.md)";
+  const { browse } = createDocsSearch(async url => plain(url === index ? pages : "# Guide\nBody"), Date.now, hits());
+  expect((await browse(query)).topics).toEqual([{ title, path: "guide" }]);
+});
+
+test("prefers a complete short page over the Reader's first section unless explicitly selected", async () => {
+  const url = root + "/setup/mcp";
+  const pages = "## Current\n- [Connect MCP](" + url + ".md)";
+  const body = "# Connect MCP\n## First\nShort\n## Second\n" + "x".repeat(4300);
+  const { browse } = createDocsSearch(async target => plain(target === index ? pages : body), Date.now,
+    async () => [{ version: "Current", url: url + "#first", parent_url: url, content: "Short" }]);
+  expect((await browse("setup/mcp")).reference).toMatchObject({ url, excerpt: body, truncated: false });
+  expect((await browse("setup/mcp", "First")).reference?.excerpt).toBe("## First\nShort");
+});
+
+test("Reader outage still allows verified Markdown but never a restricted page", async () => {
+  const { browse } = createDocsSearch(async target => plain(target === index ? catalog :
+    target.endsWith("/web.md") ? "# Web Setup\nGuide" : "# Private FAQ\nRestricted"), Date.now,
+    async () => { throw new Error("Reader unavailable"); });
+  expect((await browse("setup/web")).reference?.excerpt).toBe("# Web Setup\nGuide");
+  expect((await browse("acquisition")).reference).toBeNull();
+});
+
+test("the outline offers only headings that fit the section input", async () => {
+  const valid = "A".repeat(256);
+  const long = "B".repeat(257);
+  const { browse } = createDocsSearch(async url => plain(url === index ? catalog :
+    "# Setup\n## " + long + "\nDetails\n## " + valid + "\nEvidence"), Date.now, hits());
+  expect((await browse("setup/web")).reference?.headings).toEqual(["Setup", valid]);
+  expect((await browse("setup/web", valid)).reference?.excerpt).toContain("Evidence");
+});

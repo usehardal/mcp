@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { reserveReportRequests } from "../reports/rate-limit";
 import { awaitWithDeadline, toolCallContext } from "../reports/tool-call";
-import { createDocsSearch } from "./docs-search";
+import { createDocsSearch, sectionLimit } from "./docs-search";
 import { catalogContext } from "./output/context";
 import { ToolFailure } from "./output/errors";
 import { envelope, guard } from "./output/result";
@@ -10,7 +10,7 @@ import { catalogOutput } from "./output/tool-outputs";
 
 const input = {
   query: z.string().trim().max(160).optional().describe("Public English title, title fragment or listed path. Omit to discover topics."),
-  section: z.string().trim().min(1).max(256).optional().describe("Exact heading from the selected page's returned headings."),
+  section: z.string().trim().min(1).max(sectionLimit).optional().describe("Exact heading from the selected page's returned headings."),
 };
 
 // Share public pages only. Calls and permissions are never cached.

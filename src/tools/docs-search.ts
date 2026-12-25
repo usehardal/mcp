@@ -13,6 +13,9 @@ const maxBytes = 256 * 1024;
 const requestTimeoutMs = 4000;
 // Keep each citation bounded and flag longer pages for reading at the source.
 const excerptLimit = 8000;
+// Bound section selectors to a short heading. Never offer a truncated key
+// that could select another section sharing the same prefix.
+export const sectionLimit = 256;
 
 // Bound outbound input to a short search phrase rather than a conversation transcript.
 const maxTopicLength = 160;
@@ -90,7 +93,7 @@ export function createDocsSearch(request: RequestDocs = fetch, now = Date.now, l
     return cite(page, candidates.filter(hit => hit.parent_url === page.url).map(hit => hit.url));
   }
 
-  async function cite(page: Page, urls: string[], selectedSection?: string) {
+  async function cite(page: Page, urls: string[], selectedSection?: string, preferPage = false) {
     // Parse top-level blocks only. Code samples may contain Markdown-like headings.
     const blocks = marked.lexer(await read(page.url + ".md"));
     const start = blocks.findIndex(block => block.type === "heading" && block.depth === 1);
@@ -100,8 +103,12 @@ export function createDocsSearch(request: RequestDocs = fetch, now = Date.now, l
     if (guide.some(block => /internal-faq/i.test(block.raw))) return null;
 
     // Keep the two-read budget even when the first result points to a deleted section.
-    const headings = guide.flatMap(block => block.type === "heading" ? [block.text] : []);
+    const headings = guide.flatMap(block => block.type === "heading" && block.text.trim() && block.text.length <= sectionLimit ? [block.text] : []);
     if (selectedSection && headings.filter(name => name === selectedSection).length !== 1) return null;
+    if (preferPage && !selectedSection && guide.slice(1).some(block => block.raw.trim())) {
+      const excerpt = guide.map(block => block.raw).join("").trim();
+      if (excerpt.length <= excerptLimit) return { title: page.title, url: page.url, headings, excerpt, truncated: false };
+    }
     for (const url of urls) {
       const anchor = url.slice(page.url.length);
       const index = selectedSection ? guide.findIndex(block => block.type === "heading" && block.text === selectedSection)
@@ -130,18 +137,24 @@ export function createDocsSearch(request: RequestDocs = fetch, now = Date.now, l
     const selected = pages.find(page => path(page) === key);
     const exact = selected ? [selected] : pages.filter(page => page.title.toLowerCase() === key);
     const matches = exact.length ? exact : pages.filter(page => page.title.toLowerCase().includes(key));
+    // A partial word match is a suggestion, never evidence for the whole query.
+    if (!matches.length && !key.includes("/")) {
+      const words = new Set(key.split(/[^a-z0-9]+/).filter(word => word.length > 1));
+      return { topics: pages.filter(item => item.title.toLowerCase().split(/[^a-z0-9]+/).some(word => words.has(word)))
+        .map(item => ({ title: item.title, path: path(item) })), reference: null };
+    }
     const page = matches[0];
     if (!key || !page || matches.length > 1) {
       return { topics: matches.map(item => ({ title: item.title, path: path(item) })), reference: null };
     }
     // A title may rank a different page first. Never switch the selected
     // guide. A section chosen from its outline is resolved directly in Markdown.
-    const hits = section ? [] : await lookup(page.title, request, signal);
+    const hits = section ? [] : await lookup(page.title, request, signal).catch(() => []);
     signal?.throwIfAborted();
     const urls = hits.filter(hit => hit.version === "Current" && hit.parent_url === page.url
       && hit.url.split("#")[0] === page.url && hit.content.trim() && !/internal-faq/i.test(hit.content))
       .map(hit => hit.url);
-    const reference = await cite(page, [...urls, page.url], section);
+    const reference = await cite(page, [...urls, page.url], section, true);
     return { topics: [], reference };
   }
 
