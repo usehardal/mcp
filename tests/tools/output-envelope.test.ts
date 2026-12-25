@@ -68,7 +68,7 @@ describe("tool result envelope", () => {
     const { server, client } = await connect();
     try {
       const { tools } = await client.listTools();
-      expect(tools).toHaveLength(6);
+      expect(tools).toHaveLength(7);
       for (const tool of tools) expect(tool.outputSchema?.type).toBe("object");
     } finally {
       await client.close();

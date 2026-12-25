@@ -53,3 +53,15 @@ test("limits streamed reader responses before decoding JSON", async () => {
     return new Response(" ".repeat(300000) + await response.text(), { headers: response.headers });
   })).rejects.toThrow();
 });
+
+test("a cancelled tool stops the Reader handshake", async () => {
+  const stop = new AbortController();
+  const { request, methods } = mockReader(true);
+  await expect(searchPublicTopic("test topic", async (url, init) => {
+    const response = await request(url, init);
+    stop.abort();
+    expect(init.signal?.aborted).toBe(true);
+    return response;
+  }, stop.signal)).rejects.toThrow();
+  expect(methods).toEqual(["initialize"]);
+});
