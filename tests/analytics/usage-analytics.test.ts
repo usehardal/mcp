@@ -4,6 +4,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import { PostHog } from "posthog-node";
 import { createUsageAnalytics, type UsageAnalytics } from "../../src/analytics/usage-analytics";
+import { config } from "../../src/config";
 import { createMcpServer } from "../../src/mcp/server";
 import { resetDiscoveryCache } from "../../src/oauth/discovery";
 import { resetExchangeCache } from "../../src/oauth/exchange-cache";
@@ -12,6 +13,8 @@ import { beaconFixtureFetch, reportScope, resetFixtureState, tenantId } from "..
 type SentEvent = { event: string; distinct_id: string; properties: Record<string, unknown> };
 
 const otherTenant = "44444444-4444-4444-8444-444444444444";
+const organizationId = "55555555-5555-4555-8555-555555555555";
+const otherOrganizationId = "66666666-6666-4666-8666-666666666666";
 const posthogOptions = { enabled: true, projectToken: "phc_test", host: "https://eu.i.posthog.com" };
 
 function authInfo(extra: Record<string, unknown> = {}): AuthInfo {
@@ -22,7 +25,7 @@ function authInfo(extra: Record<string, unknown> = {}): AuthInfo {
     extra: {
       userId: "user-1",
       tenantIds: [tenantId],
-      tenantOrganizations: { [tenantId]: "org-1" },
+      tenantOrganizations: { [tenantId]: organizationId },
       isInternal: true,
       clientName: "Claude",
       ...extra,
@@ -93,40 +96,93 @@ describe("usage analytics", () => {
     );
     for (const event of sent) {
       expect(event.distinct_id).toBe("user-1");
-      expect(event.properties).toMatchObject({ app: "hardal-mcp", ai_client: "claude", is_internal: true });
+      expect(event.properties).toMatchObject({
+        app: "hardal-mcp",
+        environment: config.nodeEnv,
+        ai_client: "claude",
+        is_internal: true,
+        organization_id: organizationId,
+        tenant_id: tenantId,
+      });
+      expect(event.properties.$groups).toEqual({ organization: organizationId, tenant: tenantId });
     }
     const calls = sent.filter((event) => event.event === "$mcp_tool_call");
     for (const call of calls) {
       expect(call.properties.$mcp_tool_name).toBe("get_overview");
-      expect(call.properties.$groups).toEqual({ tenant: tenantId, organization: "org-1" });
     }
     const failedCode = String((failed.content as Array<{ text: string }>)[0]!.text).split(":")[0];
-    expect(calls.map((call) => [call.properties.$mcp_is_error ?? false, call.properties.$mcp_error_type ?? null]).sort())
+    expect(calls.map((call) => [call.properties.$mcp_is_error, call.properties.$mcp_error_type ?? null]).sort())
       .toEqual([[false, null], [true, failedCode]].sort());
   });
 
-  it("never sends arguments, report data, error text, intent, model or conversation", async () => {
+  it.each([
+    { scope: "one tenant", tenantIds: [tenantId], groups: { organization: organizationId, tenant: tenantId }, otherOrg: otherOrganizationId },
+    { scope: "multiple tenants in one organization", tenantIds: [tenantId, otherTenant], groups: { organization: organizationId } },
+    { scope: "multiple organizations", tenantIds: [tenantId, otherTenant], groups: undefined, otherOrg: otherOrganizationId },
+    { scope: "a missing organization mapping", tenantIds: [tenantId, otherTenant], groups: undefined, otherOrg: "" },
+  ])("attributes unscoped events with $scope", async ({ tenantIds, groups, otherOrg = organizationId }) => {
     const { analytics, sent } = recordingAnalytics();
-    await run(analytics);
+    const { server, client } = await connect(analytics, authInfo({
+      tenantIds,
+      tenantOrganizations: { [tenantId]: organizationId, ...(otherOrg ? { [otherTenant]: otherOrg } : {}) },
+      isInternal: false,
+    }));
+    // Follow a scoped call in the same session to catch inherited groups.
+    await client.callTool({ name: "get_overview", arguments: reportScope });
+    await client.callTool({ name: "get_context" });
+    await client.listTools();
+    await client.close();
+    await server.close();
+    await analytics.shutdown();
+
+    const scopedCall = sent.find((event) => event.properties.$mcp_tool_name === "get_overview")!;
+    expect(scopedCall.properties).toMatchObject({
+      $groups: { organization: organizationId, tenant: tenantId },
+      organization_id: organizationId,
+      tenant_id: tenantId,
+    });
+    const unscoped = sent.filter((event) => event !== scopedCall);
+    expect(unscoped.map((event) => event.event).sort()).toEqual(["$mcp_initialize", "$mcp_tool_call", "$mcp_tools_list"]);
+    expect(unscoped.find((event) => event.event === "$mcp_tool_call")?.properties.$mcp_tool_name).toBe("get_context");
+    for (const { properties } of unscoped) {
+      expect(properties.$groups).toEqual(groups);
+      expect(properties.organization_id).toBe(groups?.organization);
+      expect(properties.tenant_id).toBe(groups?.tenant);
+    }
+    for (const { properties } of sent) {
+      expect(properties).toMatchObject({ app: "hardal-mcp", environment: config.nodeEnv, is_internal: false });
+    }
+  });
+
+  it("only sends allowlisted properties and excludes private values", async () => {
+    const { analytics, sent } = recordingAnalytics();
+    const name = "Example Actor";
+    const email = "actor@example.test";
+    const { failed } = await run(analytics, authInfo({ name, email }));
+    const errorText = (failed.content as Array<{ text: string }>)[0]!.text;
 
     // Everything that may be sent; arguments, responses, error text, intent, model and conversation are not.
     const allowed = new Set([
       "$geoip_disable", "$groups", "$is_server", "$lib", "$lib_version", "$mcp_client_name", "$mcp_client_version",
       "$mcp_duration_ms", "$mcp_error_type", "$mcp_input_keys", "$mcp_interface", "$mcp_is_error",
       "$mcp_listed_tool_names", "$mcp_protocol_version", "$mcp_resource_name", "$mcp_server_name",
-      "$mcp_server_version", "$mcp_source", "$mcp_tool_description", "$mcp_tool_name", "ai_client", "app", "is_internal",
+      "$mcp_server_version", "$mcp_source", "$mcp_tool_description", "$mcp_tool_name", "ai_client", "app", "environment",
+      "is_internal", "organization_id", "tenant_id",
     ]);
     for (const event of sent) {
       expect(Object.keys(event.properties).filter((key) => !allowed.has(key))).toEqual([]);
     }
     const payload = JSON.stringify(sent);
-    for (const value of ["2026-04-01", "2026-04-07", "Europe/Berlin", reportScope.sourceId, "Chrome", "mcp-token", "delegated-fixture"]) {
+    for (const value of [
+      "2026-04-01", "2026-04-07", "Europe/Berlin", reportScope.sourceId, "Chrome", "mcp-token", "delegated-fixture",
+      name, email, errorText,
+    ]) {
       expect(payload).not.toContain(value);
     }
     expect(sent.find((event) => event.event === "$mcp_tool_call")?.properties.$mcp_input_keys).toBeDefined();
   });
 
-  it("leaves out unapproved tenants, our team flag for customers and unknown app names", async () => {
+  it("omits attribution for an unapproved tenant and buckets unknown client names", async () => {
     const { analytics, sent } = recordingAnalytics();
     const { server, client } = await connect(analytics, authInfo({ isInternal: false, clientName: "MCP Inspector" }));
     await client.callTool({ name: "get_overview", arguments: { ...reportScope, tenantId: otherTenant } });
@@ -136,8 +192,10 @@ describe("usage analytics", () => {
 
     const call = sent.find((event) => event.event === "$mcp_tool_call")!;
     expect(call.properties.$groups).toBeUndefined();
+    expect(call.properties).not.toHaveProperty("organization_id");
+    expect(call.properties).not.toHaveProperty("tenant_id");
     expect(call.properties.ai_client).toBe("other");
-    expect(call.properties).not.toHaveProperty("is_internal");
+    expect(call.properties.is_internal).toBe(false);
   });
 
   it("keeps the advertised tool input schemas unchanged", async () => {
