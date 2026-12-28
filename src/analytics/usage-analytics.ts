@@ -6,6 +6,7 @@ import { logger } from "../common/logger";
 import { config } from "../config";
 import { toolErrorCodes } from "../tools/output/errors";
 import { aiClientFromName } from "./ai-client";
+import { classifyResult } from "./result-status";
 
 export type UsageAnalytics = {
   instrument(server: McpServer): void;
@@ -91,19 +92,28 @@ const instrumentOptions: MCPAnalyticsOptions = {
     const groups = properties.$groups as Record<string, string> | undefined;
     if (groups?.organization) properties.organization_id = groups.organization;
     if (groups?.tenant) properties.tenant_id = groups.tenant;
+    if (event.event === "$mcp_tool_call") {
+      delete properties.mcp_returned_rows;
+      try {
+        Object.assign(properties, classifyResult(properties));
+      } catch {
+        properties.mcp_result_status = "unknown";
+      }
+    }
     delete properties.$mcp_parameters;
     delete properties.$mcp_response;
     if (typeof properties.$mcp_error_message === "string") {
       properties.$mcp_error_type = errorType(properties.$mcp_error_message);
-      delete properties.$mcp_error_message;
     }
+    delete properties.$mcp_error_message;
     return event;
   },
 };
 
 /**
- * Tool-call usage analytics in PostHog: tool, duration, error code, user,
- * tenant and AI client. Arguments, report data and error text are never sent.
+ * Tool-call usage analytics in PostHog: tool, duration, result status and row
+ * count, error code, user, tenant and AI client. Arguments, report data and
+ * error text are never sent.
  * Off unless enabled with a project token; analytics never fails a request.
  */
 export function createUsageAnalytics(
