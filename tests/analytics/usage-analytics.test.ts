@@ -129,10 +129,23 @@ describe("usage analytics", () => {
       .toEqual([[false, null], [true, failedCode]].sort());
     expect(calls.find((call) => call.properties.$mcp_is_error)?.properties.mcp_result_status).toBe("unknown");
     expect(calls.find((call) => call.properties.$mcp_is_error)?.properties).not.toHaveProperty("mcp_returned_rows");
+    expect(calls.find((call) => call.properties.$mcp_is_error)?.properties).toMatchObject({
+      mcp_tool_variant: "overview", mcp_date_preset: "custom",
+    });
+    expect(calls.find((call) => call.properties.$mcp_is_error)?.properties).not.toHaveProperty("mcp_date_range_days");
     for (const event of sent.filter((event) => event.event !== "$mcp_tool_call")) {
       expect(event.properties).not.toHaveProperty("mcp_result_status");
       expect(event.properties).not.toHaveProperty("mcp_returned_rows");
+      expect(event.properties).not.toHaveProperty("mcp_tool_variant");
+      expect(event.properties).not.toHaveProperty("mcp_date_preset");
     }
+  });
+
+  it.each([false, undefined])("sends no analytics when consent is %j", async (productAnalyticsConsent) => {
+    const { analytics, sent } = recordingAnalytics();
+    const { ok } = await run(analytics, authInfo({ productAnalyticsConsent }));
+    expect(ok.isError).toBeUndefined();
+    expect(sent).toEqual([]);
   });
 
   it.each([
@@ -175,6 +188,14 @@ describe("usage analytics", () => {
   });
 
   it("only sends allowlisted properties and excludes private values", async () => {
+    const intent = "private-intent-text";
+    const intentSource = "private-intent-source";
+    const conversationId = "private-conversation-id";
+    inspectToolCapture((properties) => {
+      properties.$mcp_intent = intent;
+      properties.$mcp_intent_source = intentSource;
+      properties.$mcp_conversation_id = conversationId;
+    });
     const { analytics, sent } = recordingAnalytics();
     const name = "Example Actor";
     const email = "actor@example.test";
@@ -183,6 +204,16 @@ describe("usage analytics", () => {
     await client.callTool({
       name: "get_breakdown",
       arguments: { ...reportScope, report: "overview", dimension: "browsers" },
+    });
+    const search = "private-search-term";
+    const eventName = "private-customer-event";
+    await client.callTool({
+      name: "get_events",
+      arguments: { ...sourceScope, mode: "options", target: "funnel", search },
+    });
+    await client.callTool({
+      name: "get_events",
+      arguments: { ...reportScope, metricEventNames: [eventName], conversionEventNames: [eventName] },
     });
     await client.close();
     await server.close();
@@ -196,16 +227,25 @@ describe("usage analytics", () => {
       "$mcp_listed_tool_names", "$mcp_protocol_version", "$mcp_resource_name", "$mcp_server_name",
       "$mcp_server_version", "$mcp_source", "$mcp_tool_description", "$mcp_tool_name", "ai_client", "app", "environment",
       "is_internal", "organization_id", "tenant_id", "mcp_result_status", "mcp_returned_rows",
+      "mcp_tool_variant", "mcp_dimensions", "mcp_metrics", "mcp_filter_names", "mcp_date_range_days", "mcp_date_preset",
     ]);
     for (const event of sent) {
       expect(Object.keys(event.properties).filter((key) => !allowed.has(key))).toEqual([]);
     }
     expect(sent.find((event) => event.properties.$mcp_tool_name === "get_breakdown")?.properties)
-      .toMatchObject({ mcp_result_status: "rows", mcp_returned_rows: 1 });
+      .toMatchObject({
+        mcp_result_status: "rows", mcp_returned_rows: 1,
+        mcp_tool_variant: "overview", mcp_dimensions: ["browsers"], mcp_date_preset: "custom", mcp_date_range_days: 7,
+      });
+    expect(sent.find((event) => event.properties.mcp_tool_variant === "options:funnel")?.properties)
+      .toMatchObject({ mcp_filter_names: ["search", "sourceId"] });
+    expect(sent.find((event) => event.properties.$mcp_tool_name === "get_events" &&
+      event.properties.mcp_tool_variant === "overview")?.properties)
+      .toMatchObject({ mcp_filter_names: ["conversionEventNames", "metricEventNames", "sourceId"] });
     const payload = JSON.stringify(sent);
     for (const value of [
       "2026-04-01", "2026-04-07", "Europe/Berlin", reportScope.sourceId, "Chrome", "mcp-token", "delegated-fixture",
-      name, email, errorText, "private-filter-value", "/catalog",
+      name, email, errorText, "private-filter-value", "/catalog", search, eventName, intent, intentSource, conversationId,
     ]) {
       expect(payload).not.toContain(value);
     }
@@ -588,7 +628,26 @@ describe("PostHog SDK capture handling", () => {
     });
     const { analytics, sent } = recordingAnalytics();
     await run(analytics);
-    expectResult(sent.filter((event) => event.properties.$mcp_is_error !== true), "rows");
+    const successful = sent.filter((event) => event.properties.$mcp_is_error !== true);
+    expectResult(successful, "rows");
+    expect(successful.find((event) => event.event === "$mcp_tool_call")?.properties).toMatchObject({
+      mcp_tool_variant: "overview", mcp_filter_names: ["city", "sourceId"],
+      mcp_date_preset: "custom", mcp_date_range_days: 7,
+    });
+  });
+
+  it("still sends the event and omits request shape when parameters are malformed", async () => {
+    const malformed = '{"private-truncated-capture":';
+    inspectToolCapture((properties) => { properties.$mcp_parameters = malformed; });
+    const { analytics, sent } = recordingAnalytics();
+    const { ok } = await run(analytics);
+    expect(ok.isError).toBeUndefined();
+    const calls = sent.filter((event) => event.event === "$mcp_tool_call");
+    expect(calls).toHaveLength(2);
+    for (const { properties } of calls) {
+      expect(Object.keys(properties).filter((key) => key.startsWith("mcp_"))).toEqual(["mcp_result_status"]);
+    }
+    expect(JSON.stringify(sent)).not.toContain("private-truncated-capture");
   });
 
   it("still sends the event and preserves the client result if classification throws", async () => {
