@@ -8,7 +8,7 @@ import type { ReportRow } from "../../src/tools/report-result";
 type ToolResult = {
   isError?: boolean;
   content: Array<{ type: string; text?: string }>;
-  structuredContent?: { ok: boolean; data: Record<string, any> };
+  structuredContent?: { ok: boolean; context: { filters: unknown[] }; data: Record<string, any> };
 };
 
 const tenantId = "11111111-1111-4111-8111-111111111111";
@@ -55,6 +55,102 @@ afterEach(() => {
   single.mockRestore();
   many.mockRestore();
   for (const spy of consoleSpies) spy.mockRestore();
+});
+
+describe("Acquisition breakdown grouping", () => {
+  const path = "/reports/acquisition";
+  const channels = { tenantId, period, report: "acquisition", dimension: "channels" };
+  const defaultColumns = [
+    "channel", "sessions", "conversions", "conversion_rate", "bounce_rate", "revenue", "revenue_per_conversion",
+  ];
+
+  beforeEach(() => {
+    upstream[path] = { range };
+  });
+
+  it("defaults channels to one group per channel and reports the applied defaults in context", async () => {
+    const result = await call("get_breakdown", channels);
+    expect(result.isError).toBeUndefined();
+    expect(single.mock.calls[0]?.slice(1)).toEqual([path, expect.objectContaining({
+      breakdownMode: "channels", groupBy: "channel", columns: defaultColumns.join(","), sortBy: undefined,
+    })]);
+    expect(result.structuredContent?.context.filters).toContainEqual({ name: "groupBy", status: "applied", value: "channel" });
+    expect(result.structuredContent?.context.filters).toContainEqual({ name: "columns", status: "applied", value: defaultColumns });
+  });
+
+  it.each([
+    ["custom columns", { columns: ["sessions", "channel"] }, "sessions,channel"],
+    ["metric sorting", { sortBy: "revenue", sortDirection: "asc", limit: 3, offset: 2 }, defaultColumns.join(",")],
+    ["channel sorting", { sortBy: "channel" }, defaultColumns.join(",")],
+  ] as const)("groups channels with %s and preserves the requested controls", async (_label, args, columns) => {
+    const result = await call("get_breakdown", { ...channels, ...args });
+    expect(result.isError).toBeUndefined();
+    expect(single.mock.calls[0]?.slice(1)).toEqual([path, expect.objectContaining({
+      ...args, groupBy: "channel", columns,
+    })]);
+  });
+
+  it.each(["source", "medium", "campaign"])("leaves grouping unset when columns include %s", async (column) => {
+    const columns = ["channel", column, "sessions"];
+    const result = await call("get_breakdown", { ...channels, columns });
+    expect(result.isError).toBeUndefined();
+    expect(single.mock.calls[0]?.[2]).toMatchObject({ groupBy: undefined, columns: columns.join(",") });
+  });
+
+  it.each(["source", "medium", "campaign"])("leaves grouping and columns unset when sorting by %s", async (sortBy) => {
+    const result = await call("get_breakdown", { ...channels, sortBy });
+    expect(result.isError).toBeUndefined();
+    expect(single.mock.calls[0]?.[2]).toMatchObject({ groupBy: undefined, columns: undefined, sortBy });
+  });
+
+  it.each(["none", "channel"])("preserves explicit grouping by %s without adding columns", async (groupBy) => {
+    const result = await call("get_breakdown", { ...channels, groupBy });
+    expect(result.isError).toBeUndefined();
+    expect(single.mock.calls[0]?.[2]).toMatchObject({ groupBy, columns: undefined });
+  });
+
+  it.each([
+    ["acquisition", undefined, undefined],
+    ["campaigns", "acquisition", "campaigns"],
+    ["source", "acquisition", "source"],
+    ["medium", "acquisition", "medium"],
+  ] as const)("preserves omitted grouping and columns for %s", async (dimension, report, breakdownMode) => {
+    const result = await call("get_breakdown", { tenantId, period, dimension, ...(report && { report }) });
+    expect(result.isError).toBeUndefined();
+    expect(single.mock.calls[0]?.[2]).toMatchObject({ breakdownMode, groupBy: undefined, columns: undefined });
+  });
+
+  it("forwards event metric sorting and returns event counts with the channel defaults", async () => {
+    const eventMetricNames = ["view_item", "purchase"];
+    const sortEventMetricName = "purchase";
+    const rows = [{ channel: "Direct", sessions: 9, eventCounts: { view_item: 7, purchase: 3 } }];
+    upstream[path] = {
+      range,
+      controls: { groupBy: "channel", columns: defaultColumns, eventMetricNames, sortBy: "event_metric", sortEventMetricName },
+      trafficDistribution: { rows },
+    };
+    const result = await call("get_breakdown", {
+      ...channels, filters: { eventMetricNames }, sortBy: "event_metric", sortEventMetricName,
+    });
+    expect(result.isError).toBeUndefined();
+    expect(single.mock.calls[0]?.[2]).toMatchObject({
+      groupBy: "channel", columns: defaultColumns.join(","), eventMetricNames, sortBy: "event_metric", sortEventMetricName,
+    });
+    expect(result.structuredContent?.data.report.trafficDistribution.rows).toEqual(rows);
+    expect(result.structuredContent?.context.filters).toEqual(expect.arrayContaining([
+      { name: "groupBy", status: "applied", value: "channel" },
+      { name: "columns", status: "applied", value: defaultColumns },
+      { name: "eventMetricNames", status: "applied", value: eventMetricNames },
+      { name: "sortEventMetricName", status: "applied", value: sortEventMetricName },
+    ]));
+  });
+
+  it("rejects sorting by a dimension omitted from explicit columns", async () => {
+    const result = await call("get_breakdown", { ...channels, columns: ["channel", "sessions"], sortBy: "source" });
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain("Include the Acquisition sort column in columns");
+    expect(single).not.toHaveBeenCalled();
+  });
 });
 
 describe("answers match the dashboard", () => {
