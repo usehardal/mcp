@@ -15,6 +15,9 @@ const tenantId = "11111111-1111-4111-8111-111111111111";
 const period = { startDate: "2026-11-09", endDate: "2026-11-15" };
 const range = { ...period, timezone: "Europe/Istanbul" };
 const days = ["2026-11-09", "2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13", "2026-11-14", "2026-11-15"];
+const defaultColumns = [
+  "channel", "sessions", "conversions", "conversion_rate", "bounce_rate", "revenue", "revenue_per_conversion",
+];
 
 let upstream: Record<string, unknown>;
 let single: Mock<typeof reportsClient.reportsApiRequest>;
@@ -60,9 +63,6 @@ afterEach(() => {
 describe("Acquisition breakdown grouping", () => {
   const path = "/reports/acquisition";
   const channels = { tenantId, period, report: "acquisition", dimension: "channels" };
-  const defaultColumns = [
-    "channel", "sessions", "conversions", "conversion_rate", "bounce_rate", "revenue", "revenue_per_conversion",
-  ];
 
   beforeEach(() => {
     upstream[path] = { range };
@@ -150,6 +150,49 @@ describe("Acquisition breakdown grouping", () => {
     expect(result.isError).toBe(true);
     expect(result.content[0]?.text).toContain("Include the Acquisition sort column in columns");
     expect(single).not.toHaveBeenCalled();
+  });
+});
+
+describe("Period comparison grouping", () => {
+  const sourceId = "22222222-2222-4222-8222-222222222222";
+  const args = { tenantId, sourceId, period, comparison: { mode: "previous_period" } };
+  const current = { ...range, tenantId, sourceId, timeframe: "custom", interval: "day" };
+  const previous = { ...current, startDate: "2026-11-02", endDate: "2026-11-08" };
+
+  it("requests and reports channel grouping for acquisition comparisons", async () => {
+    const path = "/reports/acquisition";
+    const controls = { breakdownMode: "channels", groupBy: "channel", columns: defaultColumns };
+    const filters = { attributionModel: "first_touch", trafficScope: "all_traffic" };
+    const query = { ...filters, ...controls, columns: defaultColumns.join(",") };
+    upstream[path] = { range, scoreCards: {}, controls };
+
+    const result = await call("compare_periods", { ...args, report: "acquisition", filters });
+
+    expect(result.isError).toBeUndefined();
+    expect(many.mock.calls[0]?.[1]).toEqual([
+      { path, query: { ...current, ...query } },
+      { path, query: { ...previous, ...query } },
+    ]);
+    expect(result.structuredContent?.context.filters).toContainEqual({ name: "groupBy", status: "applied", value: "channel" });
+    expect(result.structuredContent?.context.filters).toContainEqual({ name: "columns", status: "applied", value: defaultColumns });
+  });
+
+  it.each([
+    ["explicit", { report: "overview" }],
+    ["default", {}],
+  ] as const)("preserves comparison requests for the %s overview report", async (_label, report) => {
+    const path = "/reports/overview";
+    const filters = { country: "TR" };
+    upstream[path] = { range, scoreCards: {} };
+
+    const result = await call("compare_periods", { ...args, ...report, filters });
+
+    expect(result.isError).toBeUndefined();
+    expect(result.structuredContent?.data.report).toBe("overview");
+    expect(many.mock.calls[0]?.[1]).toStrictEqual([
+      { path, query: { ...current, ...filters } },
+      { path, query: { ...previous, ...filters } },
+    ]);
   });
 });
 

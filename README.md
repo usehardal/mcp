@@ -49,7 +49,7 @@ Call `get_context` first to list your workspaces and pick a `tenantId`; the repo
 | `get_context` | Which organizations, tenants and sources you can query (with each tenant's report type and currency) |
 | `get_overview` | What happened over a date range — visitor/session/page-view totals, bounce & consent rates, top pages/referrers/locations, and a time series |
 | `get_breakdown` | Traffic broken down by one dimension — acquisition (channels/sources/campaigns), top pages, or events. Acquisition channels default to one row per channel when grouping is omitted and neither columns nor sorting uses source, medium, or campaign. |
-| `compare_periods` | Two date ranges side by side — e.g. this month vs last month |
+| `compare_periods` | Two date ranges side by side — e.g. this month vs last month. With `report: "acquisition"`, `trafficDistribution` returns one row per channel for both periods. |
 | `get_events` | Which events fire and how often, with per-event counts, sessions and visitors |
 | `get_funnels` | A tenant's saved funnels, or one funnel's conversion summary over a date range |
 
