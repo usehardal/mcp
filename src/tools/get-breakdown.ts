@@ -18,7 +18,7 @@ import { reportOutput } from "./output/tool-outputs";
 const pagedKeys = [...calendarKeys, "limit", "offset"];
 const aiFilterDimensions = ["agentType", ...aiGraphDimensions];
 const acquisitionSubgroupFields = acquisitionDistributionFields.exclude(["channel"]).options;
-const defaultChannelColumns = [
+export const defaultChannelColumns = [
   "channel", "sessions", "conversions", "conversion_rate", "bounce_rate", "revenue", "revenue_per_conversion",
 ];
 const overviewRows = {

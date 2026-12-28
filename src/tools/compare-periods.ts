@@ -14,6 +14,7 @@ import { guard, toolResult } from "./output/result";
 import { reportOutput } from "./output/tool-outputs";
 
 import { compareInput, type ComparisonInput } from "./compare-periods-input";
+import { defaultChannelColumns } from "./get-breakdown";
 
 const reportMetrics = {
   overview: ["consentedVisitors", "sessions", "pageViews", "bounceRate", "sessionDuration", "totalEvents", "consentRate"],
@@ -74,12 +75,15 @@ export function registerComparePeriodsTool(server: McpServer) {
       const acquisition = report === "acquisition" ? acquisitionFilters.parse(filters ?? {}) : undefined;
       const overview = acquisition ? undefined : overviewFilters.parse(filters ?? {});
       const forwarded = acquisition ? acquisitionQuery(acquisition) : overview;
+      const channelGrouping = acquisition
+        ? { breakdownMode: "channels", groupBy: "channel", columns: defaultChannelColumns.join(",") }
+        : {};
       const current = buildReportQuery({ ...input, ...currentRange, timeframe: "custom" }, acquisition);
       const previous = buildReportQuery({ ...input, ...previousRange, timeframe: "custom" }, acquisition);
 
       const [currentReport, previousReport] = await reportsApiRequests<ReportRow>(extra.authInfo, [
-        { path: `/reports/${report}`, query: { ...current.query, interval: "day", ...forwarded } },
-        { path: `/reports/${report}`, query: { ...previous.query, interval: "day", ...forwarded } },
+        { path: `/reports/${report}`, query: { ...current.query, interval: "day", ...forwarded, ...channelGrouping } },
+        { path: `/reports/${report}`, query: { ...previous.query, interval: "day", ...forwarded, ...channelGrouping } },
       ]);
       if (!currentReport || !previousReport) throw new Error("upstream-contract-mismatch: Missing comparison report.");
       const currentScores = currentReport.data.scoreCards as ReportRow | undefined;
