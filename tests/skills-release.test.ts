@@ -27,7 +27,8 @@ function fixture() {
   const state = {
     now: 0, tag: revision, head: revision, ancestor: revision, redirect: cdn, invalidDigest: false, moved: false,
     payload: { schemaVersion: 1, revision, skills: [entry] }, failed: false,
-    skill: header, setup: JSON.stringify(entry.setup), missing: false,
+    skill: header, setup: JSON.stringify(entry.setup), reference: "Verify", missing: false,
+    asset: undefined as string | undefined, invalidTagJson: false, failedHistory: false,
   };
   const calls: string[] = [];
   const failures: string[] = [];
@@ -38,25 +39,31 @@ function fixture() {
     const download = "https://github.com/usehardal/hardal-skills/releases/download/skills-" + state.tag + "/catalog.json";
     expect(init.redirect).toBe(url === download ? "manual" : "error");
     if (state.failed) throw new Error("Sensitive URL");
-    const payload = JSON.stringify(state.payload);
+    const payload = state.asset ?? JSON.stringify(state.payload);
     if (url === api + "/releases/latest") return Response.json({
       tag_name: "skills-" + state.tag, draft: false, prerelease: false,
       assets: [{ name: "catalog.json", state: "uploaded",
         digest: state.invalidDigest ? "wrong" : "sha256:" + createHash("sha256").update(payload).digest("hex") }],
     });
     if (url === api + "/git/ref/tags/skills-" + state.tag) {
+      if (state.invalidTagJson) return new Response("invalid tag JSON fixture");
       return Response.json({ ref: "refs/tags/skills-" + state.tag, object: { type: "commit", sha: state.moved ? next : state.tag } });
     }
     if (url === download) return new Response(null, { status: 302, headers: { location: state.redirect } });
     if (url === cdn) return new Response(payload);
-    if (url === api + "/git/ref/heads/main") return Response.json({ ref: "refs/heads/main", object: { type: "commit", sha: state.head } });
+    if (url === api + "/git/ref/heads/main") {
+      if (state.failedHistory) throw new Error("Sensitive failure in history request");
+      return Response.json({ ref: "refs/heads/main", object: { type: "commit", sha: state.head } });
+    }
     if (url.startsWith(api + "/compare/")) return Response.json({
       status: "ahead", behind_by: 0, base_commit: { sha: state.tag }, merge_base_commit: { sha: state.ancestor },
     });
     const raw = "https://raw.githubusercontent.com/usehardal/hardal-skills/" + state.tag + "/hardal-setup/";
     if (url === raw + "SKILL.md") return new Response(state.skill);
     if (url === raw + "setup.json") return new Response(state.setup);
-    if (url === raw + "references/web.md" && !state.missing) return new Response("Verify");
+    if (url === raw + "references/web.md") return state.missing
+      ? new Response(null, { status: 404 })
+      : new Response(state.reference);
     throw new Error("Unexpected URL");
   };
   const source = createSkillSource(request, () => state.now, reason => failures.push(reason));
@@ -115,17 +122,38 @@ test("off-branch history and mismatched revisions stop before Markdown downloads
 });
 
 test("invalid assets, redirects, paths and partial snapshots never become guides", async () => {
-  for (const bad of [
-    { redirect: "https://example.invalid/asset" }, { redirect: "https://x@release-assets.githubusercontent.com/file" },
-    { moved: true }, { invalidDigest: true }, { skill: header.replace("true", "false") }, { setup: "{}" }, { missing: true },
-    { skill: "x".repeat(262145) }, { payload: { schemaVersion: 1, revision, skills: [{ ...entry, path: "../a" }] } },
-  ]) {
+  for (const [bad, reason] of [
+    [{ redirect: "https://example.invalid/asset" }, "malformed-catalog"],
+    [{ redirect: "https://x@release-assets.githubusercontent.com/file" }, "malformed-catalog"],
+    [{ redirect: "invalid redirect fixture" }, "malformed-catalog"],
+    [{ moved: true }, "revision-mismatch"],
+    [{ invalidTagJson: true }, "malformed-catalog"],
+    [{ invalidDigest: true }, "malformed-catalog"],
+    [{ asset: "invalid catalog JSON fixture" }, "malformed-catalog"],
+    [{ payload: { schemaVersion: 2, revision, skills: [entry] } }, "malformed-catalog"],
+    [{ payload: { schemaVersion: 1, revision, skills: [{ ...entry, path: "../a" }] } }, "malformed-catalog"],
+    [{ skill: header.replace("true", "false") }, "malformed-catalog"],
+    [{ setup: "{}" }, "malformed-catalog"],
+    [{ setup: "invalid setup JSON fixture" }, "malformed-catalog"],
+    [{ reference: " " }, "malformed-catalog"],
+    [{ missing: true }, "unavailable"],
+    [{ failedHistory: true }, "unavailable"],
+    [{ skill: "x".repeat(262145) }, "unavailable"],
+  ] as const) {
     const { source, state, calls, failures } = fixture();
     Object.assign(state, bad);
     expect(await source(allowed)).toEqual([]);
-    expect(failures).toHaveLength(1);
+    expect(failures).toEqual([reason]);
     expect(calls.some(url => url.includes("example.invalid") || url.includes("@") || url.includes("../"))).toBe(false);
   }
+});
+
+test("a workflow reference absent from the catalog is refused before any file read", async () => {
+  const { source, state, calls, failures } = fixture();
+  state.payload.skills = [{ ...entry, references: [] }];
+  expect(await resolveSetup(source, allowed, "web")).toBeNull();
+  expect(failures).toEqual(["malformed-catalog"]);
+  expect(calls.some(url => url.startsWith("https://raw.githubusercontent.com/"))).toBe(false);
 });
 
 test("valid whitespace in published descriptions and setup text preserves the guide", async () => {
