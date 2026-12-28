@@ -48,52 +48,66 @@ type Entry = z.infer<typeof catalog>["skills"][number];
 type Guide = Entry & { revision: string };
 type Failure = "malformed-catalog" | "revision-mismatch" | "unverified-history" | "unavailable";
 
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
 async function refresh(request: RequestGitHub, fail: (reason: Failure) => Guide[]): Promise<Guide[]> {
   const signal = AbortSignal.timeout(refreshMs);
   const get = (url: string, redirect: "manual" | "error" = "error") =>
     request(url, { credentials: "omit", redirect, signal });
   const read = async (url: string) => (await bytes(await get(url))).toString("utf8");
-  const release = latest.parse(JSON.parse(await read(repository + "/releases/latest")));
-  const assets = release.assets.filter(item => item.name === "catalog.json");
+  const release = latest.safeParse(parseJson(await read(repository + "/releases/latest")));
+  if (!release.success) return fail("malformed-catalog");
+  const assets = release.data.assets.filter(item => item.name === "catalog.json");
   const digest = assets[0]?.digest;
   if (assets.length !== 1 || assets[0]?.state !== "uploaded" || !digest) return fail("malformed-catalog");
-  const revision = release.tag_name.slice("skills-".length);
+  const tagName = release.data.tag_name;
+  const revision = tagName.slice("skills-".length);
   // The publisher creates a lightweight tag. A moved tag or a tag object
   // with a different target must not silently select another revision.
   const tag = z.object({
-    ref: z.literal("refs/tags/" + release.tag_name),
+    ref: z.literal("refs/tags/" + tagName),
     object: z.object({ type: z.literal("commit"), sha: z.literal(revision) }),
   });
-  if (!tag.safeParse(JSON.parse(await read(repository + "/git/ref/tags/" + release.tag_name))).success) {
+  const tagRef = parseJson(await read(repository + "/git/ref/tags/" + tagName));
+  if (tagRef === undefined) return fail("malformed-catalog");
+  if (!tag.safeParse(tagRef).success) {
     return fail("revision-mismatch");
   }
-  const download = "https://github.com/" + owner + "/releases/download/" + release.tag_name + "/catalog.json";
+  const download = "https://github.com/" + owner + "/releases/download/" + tagName + "/catalog.json";
   let response = await get(download, "manual");
   if (response.status === 302) {
     await response.body?.cancel();
-    const target = new URL(response.headers.get("location") ?? "");
-    if (target.protocol !== "https:" || target.origin !== "https://release-assets.githubusercontent.com" || target.username || target.password) {
+    const target = URL.parse(response.headers.get("location") ?? "");
+    if (target?.protocol !== "https:" || target.origin !== "https://release-assets.githubusercontent.com" || target.username || target.password) {
       return fail("malformed-catalog");
     }
     response = await get(target.href);
   }
   const payload = await bytes(response);
   if ("sha256:" + createHash("sha256").update(payload).digest("hex") !== digest) return fail("malformed-catalog");
-  let input: unknown;
-  try {
-    input = JSON.parse(payload.toString("utf8"));
-  } catch {
-    return fail("malformed-catalog");
-  }
-  const parsed = catalog.safeParse(input);
+  const parsed = catalog.safeParse(parseJson(payload.toString("utf8")));
   if (!parsed.success) return fail("malformed-catalog");
   if (parsed.data.revision !== revision) return fail("revision-mismatch");
-  if (!await onMain(revision, async (url, init) => {
-    const body = await bytes(await request(url, {
-      ...init, credentials: "omit", signal: AbortSignal.any([signal, init.signal ?? signal]),
-    }));
-    return new Response(body);
-  })) return fail("unverified-history");
+  let historyUnavailable = false;
+  const verified = await onMain(revision, async (url, init) => {
+    try {
+      const body = await bytes(await request(url, {
+        ...init, credentials: "omit", signal: AbortSignal.any([signal, init.signal ?? signal]),
+      }));
+      return new Response(body);
+    } catch (error) {
+      // onMain folds transport failures into false for standalone discovery.
+      historyUnavailable = true;
+      throw error;
+    }
+  });
+  if (!verified) return fail(historyUnavailable ? "unavailable" : "unverified-history");
 
   const skills = parsed.data.skills.filter(entry => entry.requires.every(key => key === "guidance"));
   const paths = skills.flatMap(entry => [entry.path, ...entry.references,
@@ -102,11 +116,13 @@ async function refresh(request: RequestGitHub, fail: (reason: Failure) => Guide[
   const files = new Map<string, string>();
   const base = "https://raw.githubusercontent.com/" + owner + "/" + revision + "/";
   for (let i = 0; i < paths.length; i += 4) {
-    await Promise.all(paths.slice(i, i + 4).map(async path => {
+    const present = await Promise.all(paths.slice(i, i + 4).map(async path => {
       const body = await read(base + path);
-      if (!body.trim()) throw new Error("Empty file");
+      if (!body.trim()) return false;
       if (!path.includes("/references/")) files.set(path, body);
+      return true;
     }));
+    if (present.includes(false)) return fail("malformed-catalog");
   }
   for (const entry of skills) {
     const [front, ...body] = (files.get(entry.path) ?? "").replaceAll("\r\n", "\n").split("\n---\n");
@@ -117,8 +133,9 @@ async function refresh(request: RequestGitHub, fail: (reason: Failure) => Guide[
       || !header.includes('  mcp-publish: "true"') || !header.includes('  mcp-requires: "guidance"')) {
       return fail("malformed-catalog");
     }
-    if (entry.setup && !isDeepStrictEqual(entry.setup, setup.parse(JSON.parse(files.get(entry.name + "/setup.json") ?? "null")))) {
-      return fail("malformed-catalog");
+    if (entry.setup) {
+      const metadata = setup.safeParse(parseJson(files.get(entry.name + "/setup.json") ?? ""));
+      if (!metadata.success || !isDeepStrictEqual(entry.setup, metadata.data)) return fail("malformed-catalog");
     }
   }
   return skills.map(entry => ({ ...entry, revision }));

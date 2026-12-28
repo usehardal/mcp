@@ -85,7 +85,11 @@ function admissionKeys(authInfo: AuthInfo | undefined, tenantId: string | undefi
   return keys;
 }
 
-export function guard<Args extends ZodRawShapeCompat | AnySchema>(name: string, handler: ToolCallback<Args>): ToolCallback<Args> {
+export function guard<Args extends ZodRawShapeCompat | AnySchema>(
+  name: string,
+  handler: ToolCallback<Args>,
+  { diagnostics = true } = {},
+): ToolCallback<Args> {
   const call = handler as (...params: unknown[]) => CallToolResult | Promise<CallToolResult>;
   const guarded = async (...params: unknown[]): Promise<CallToolResult> => {
     const args = params[0] as Record<string, unknown> | undefined;
@@ -108,22 +112,26 @@ export function guard<Args extends ZodRawShapeCompat | AnySchema>(name: string, 
         }
       });
     } catch (error) {
-      const failure = toolFailure(error);
+      const failure = diagnostics || error instanceof ToolFailure
+        ? toolFailure(error)
+        : new ToolFailure("upstream-contract-mismatch", "The result could not be produced.");
       outcome = failure.code;
-      if (failure.code === "upstream-unavailable") logger.warn("Upstream report request failed", { code: failure.code, message: failure.message });
+      if (diagnostics && failure.code === "upstream-unavailable") logger.warn("Upstream report request failed", { code: failure.code, message: failure.message });
       return errorResult(failure);
     } finally {
-      const variant = typeof args?.report === "string"
-        ? args.report
-        : typeof args?.mode === "string" ? args.mode : undefined;
-      logger.info("tool_call", {
-        tool: name,
-        ...(variant ? { variant } : {}),
-        durationMs: Math.round(performance.now() - startedAt),
-        outcome,
-        upstreamRequests: counters.upstreamRequests,
-        exchanges: counters.exchanges,
-      });
+      if (diagnostics) {
+        const variant = typeof args?.report === "string"
+          ? args.report
+          : typeof args?.mode === "string" ? args.mode : undefined;
+        logger.info("tool_call", {
+          tool: name,
+          ...(variant ? { variant } : {}),
+          durationMs: Math.round(performance.now() - startedAt),
+          outcome,
+          upstreamRequests: counters.upstreamRequests,
+          exchanges: counters.exchanges,
+        });
+      }
     }
   };
   return guarded as unknown as ToolCallback<Args>;
