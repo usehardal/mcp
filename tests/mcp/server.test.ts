@@ -46,6 +46,21 @@ describe("createMcpServer", () => {
     }
   });
 
+  it("puts the key answer policy rules in the first 512 characters of initialize instructions", async () => {
+    const { server, client } = await connectClient();
+    try {
+      const instructions = client.getInstructions() ?? "";
+      const opening = instructions.slice(0, 512);
+      expect(opening).toContain("Ground answers about Hardal in the official Hardal docs and cite them.");
+      expect(opening).toContain('Label general-knowledge fallback answers "Not from Hardal docs".');
+      expect(opening).toContain("For report questions, call get_context first.");
+      expect(opening).toContain("Never invent figures.");
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
   it("does not advertise prompts or resources", async () => {
     const { server, client } = await connectClient();
     try {

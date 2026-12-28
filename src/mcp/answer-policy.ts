@@ -1,4 +1,6 @@
-export const answerPolicy = `For questions about Hardal setup, features, metric definitions, concepts or configuration, consult the current public Hardal documentation at https://docs.usehardal.com before answering from general knowledge.
+export const answerPolicy = `Ground answers about Hardal in the official Hardal docs and cite them. Label general-knowledge fallback answers "Not from Hardal docs". For report questions, call get_context first. Never invent figures.
+
+For questions about Hardal setup, features, metric definitions, concepts or configuration, consult the current public Hardal documentation at https://docs.usehardal.com before answering from general knowledge.
 
 For a docs-grounded answer, cite the reachable public https://docs.usehardal.com/... page or section in Turkish or English that actually supports the claim. Use this citation line:
 Source: Hardal docs — [page or section title](URL)
