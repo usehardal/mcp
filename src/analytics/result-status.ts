@@ -30,7 +30,7 @@ function decodedRecord(value: unknown): Fields | undefined {
   }
 }
 
-function decodedTextPrefix(text: string): Fields | undefined {
+function decodedTextPrefix(text: string, keepOpenObjects = false): Fields | undefined {
   const closers: string[] = [];
   let arrayDepth: number | undefined;
   let end = 0;
@@ -41,6 +41,11 @@ function decodedTextPrefix(text: string): Fields | undefined {
     if (token === "{" || token === "[") {
       closers.push(token === "{" ? "}" : "]");
       if (token === "[") arrayDepth ??= closers.length;
+      // A docs reference counts as soon as its object starts, even if no field survives.
+      if (keepOpenObjects && arrayDepth === undefined) {
+        end = index + token.length;
+        suffix = [...closers].reverse().join("");
+      }
       continue;
     }
     if (token === "}" || token === "]") {
@@ -218,6 +223,17 @@ function classify(tool: unknown, envelope: Fields | undefined, args: Fields | un
   if (envelope?.schemaVersion !== SCHEMA_VERSION || envelope?.ok !== true || !data) return unknownResult;
   const report = record(data.report);
   switch (tool) {
+    case "search_docs": {
+      const { reference, topics } = data;
+      if (isRow(reference) || reference === "[Object]") return result("rows", 1);
+      if (reference !== null && reference !== undefined) return unknownResult;
+      if (args && (args.query === undefined || (typeof args.query === "string" && args.query.trim() === "")) &&
+          Array.isArray(topics) && topics.length > 0 &&
+          topics.every((topic) => isRow(topic) || topic === "[Object]" || topic === breadthMarker)) {
+        return result("not_applicable");
+      }
+      return pageResult(countRows(topics), 0);
+    }
     case "get_context":
       return Array.isArray(data.tenants) ? result("not_applicable") : unknownResult;
     case "compare_periods":
@@ -254,8 +270,9 @@ export function classifyResult(properties: Record<string, unknown>): Result {
   if (complete) return classify(tool, complete, args);
   if (structured === partialRows) return structured;
   if (typeof copy.text === "string" && copy.text.endsWith("...")) {
-    const partial = classify(tool, decodedTextPrefix(copy.text.slice(0, -3)), args, partialRowCount);
-    if (partial === partialRows) return partial;
+    const searchDocs = tool === "search_docs";
+    const partial = classify(tool, decodedTextPrefix(copy.text.slice(0, -3), searchDocs), args, partialRowCount);
+    if (partial === partialRows || (searchDocs && partial.mcp_result_status !== "unknown")) return partial;
   }
   return unknownResult;
 }

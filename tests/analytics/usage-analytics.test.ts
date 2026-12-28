@@ -606,3 +606,158 @@ describe("PostHog SDK capture handling", () => {
     expect(JSON.stringify(sent)).not.toContain("$mcp_parameters");
   });
 });
+
+describe("search_docs result telemetry", () => {
+  const root = "https://docs.usehardal.com";
+  const title = "Telemetry fixture guide";
+  const section = "Install the fixture";
+  const excerpt = "Documentation excerpt fixture.";
+  // Multibyte headings hit both the SDK's text length and event byte limits.
+  const largeHeadings = Array.from({ length: 145 }, (_, index) => `## Chapter ${index} ${"界".repeat(230)}`);
+  const largeExcerpt = `${excerpt}\n${"界".repeat(7400)}`;
+  const guides = [
+    { title, path: "telemetry-fixture/compact" },
+    { title: "Telemetry fixture extended guide", path: "telemetry-fixture/extended" },
+  ];
+  const topics = guides.concat(Array.from({ length: 125 }, (_, index) => ({
+    title: `Catalog entry ${index} ${"𐐀".repeat(65)}`,
+    path: `telemetry-catalog/entry-${index}-${"x".repeat(90)}`,
+  })));
+  const catalog = ["## Current", ...topics.map(({ title, path }) => `- [${title}](${root}/${path}.md)`)].join("\n");
+
+  beforeEach(() => {
+    // Expire this fixture's cached docs before the route suite uses its own catalog.
+    setSystemTime(new Date("2000-01-01T00:00:00Z"));
+    const fallback = beaconFixtureFetch();
+    spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const plain = (body: string) => new Response(body, { headers: { "Content-Type": "text/plain" } });
+      if (url === root + "/llms.txt") return plain(catalog);
+      if (url === `${root}/${guides[0]!.path}.md`) return plain(`# Fixture\n## ${section}\n${excerpt}`);
+      if (url === `${root}/${guides[1]!.path}.md`) {
+        return plain([`# Fixture\n## ${section}\n${largeExcerpt}`, ...largeHeadings].join("\n"));
+      }
+      return fallback(input, init);
+    }) as typeof fetch);
+  });
+
+  async function searchDocs(args: Record<string, unknown>) {
+    let capture: Record<string, unknown> | undefined;
+    inspectToolCapture((properties) => { capture = { ...properties }; });
+    const { analytics, sent } = recordingAnalytics();
+    const { server, client } = await connect(analytics, authInfo({ userId: "docs-analytics-fixture" }));
+    try {
+      const reply = await client.callTool({ name: "search_docs", arguments: args });
+      return { reply, capture, sent };
+    } finally {
+      await client.close();
+      await server.close();
+      await analytics.shutdown();
+    }
+  }
+
+  it.each([
+    { guide: guides[0]!, large: false },
+    { guide: guides[1]!, large: true },
+  ])("counts a reference from $guide.path and strips its contents", async ({ guide, large }) => {
+    const url = root + "/" + guide.path;
+    const query = guide.path.toUpperCase();
+    const { reply, capture, sent } = await searchDocs({ query, section });
+    const reference = { title: guide.title, url, excerpt: `## ${section}\n${large ? largeExcerpt : excerpt}` };
+    expect(reply.structuredContent).toMatchObject({ data: { reference, topics: [] } });
+    const response = capture?.$mcp_response as { content: { text: string }[] };
+    if (large) {
+      expect(response).toMatchObject({ structuredContent: { data: { reference: "[Object]", topics: "[Array]" } } });
+      expect(response.content[1]!.text.endsWith("...")).toBe(true);
+      expect(() => JSON.parse(response.content[1]!.text)).toThrow(SyntaxError);
+    } else {
+      expect(JSON.parse(response.content[1]!.text)).toMatchObject({ data: { reference, topics: [] } });
+    }
+    expectResult(sent, "rows", 1);
+    const payload = JSON.stringify(sent);
+    for (const privateValue of ["$mcp_parameters", "$mcp_response", query, guide.title, url, excerpt]) {
+      expect(payload).not.toContain(privateValue);
+    }
+  });
+
+  it.each([{}, { query: "" }, { query: "   " }])("classifies normalized catalog discovery with %j", async (args) => {
+    const { reply, capture, sent } = await searchDocs(args);
+    expect(reply.structuredContent).toMatchObject({ data: { reference: null, topics } });
+    expect(capture?.$mcp_parameters).toMatchObject({ request: { params: { arguments: args } } });
+    const response = capture?.$mcp_response as { content: { text: string }[] };
+    expect(response).toMatchObject({
+      structuredContent: { data: { reference: null, topics: expect.arrayContaining(["[MaxProperties ~]"]) } },
+    });
+    expect(response.content[1]!.text.endsWith("...")).toBe(true);
+    expectResult(sent, "not_applicable");
+  });
+
+  it.each([
+    { query: "Telemetry fixture", returned: guides, count: 2 },
+    { query: "Catalog entry", returned: topics.slice(guides.length), count: undefined },
+  ])("counts suggestions for $query when the count is available", async ({ query, returned, count }) => {
+    const { reply, capture, sent } = await searchDocs({ query });
+    expect(reply.structuredContent).toMatchObject({ data: { reference: null, topics: returned } });
+    if (count === undefined) {
+      const response = capture?.$mcp_response as { content: { text: string }[] };
+      expect(response).toMatchObject({
+        structuredContent: { data: { reference: null, topics: expect.arrayContaining(["[MaxProperties ~]"]) } },
+      });
+      expect(response.content[1]!.text.endsWith("...")).toBe(true);
+    }
+    expectResult(sent, "rows", count);
+  });
+
+  it("classifies a search with no match as empty", async () => {
+    const { reply, sent } = await searchDocs({ query: "zzzzzzz" });
+    expect(reply.structuredContent).toMatchObject({ data: { reference: null, topics: [] } });
+    expectResult(sent, "empty", 0);
+  });
+
+  it("leaves invalid arguments unknown", async () => {
+    const { reply, sent } = await searchDocs({ query: 42 });
+    expect(reply.isError).toBe(true);
+    expect(sent.find((event) => event.event === "$mcp_tool_call")?.properties.$mcp_is_error).toBe(true);
+    expectResult(sent, "unknown");
+  });
+
+  it.each(["", '"title":"Guide","excerpt":"unfinished'])("uses a reference recovered from the truncated second text block %#", (prefix) => {
+    const text = `{"schemaVersion":"${SCHEMA_VERSION}","ok":true,"data":{"topics":[],"reference":{${prefix}...`;
+    expect(classifyResult({
+      $mcp_tool_name: "search_docs",
+      $mcp_response: { content: [{ type: "text" }, { type: "text", text }] },
+    })).toEqual({ mcp_result_status: "rows", mcp_returned_rows: 1 });
+  });
+
+  it("does not infer an empty search from a truncated second text block", () => {
+    const text = `{"schemaVersion":"${SCHEMA_VERSION}","ok":true,"data":{"topics":[],"reference":null,...`;
+    expect(classifyResult({
+      $mcp_tool_name: "search_docs",
+      $mcp_response: { content: [{ type: "text" }, { type: "text", text }] },
+    })).toEqual({ mcp_result_status: "unknown" });
+  });
+
+  it("recognizes a catalog even when every topic is a depth placeholder", () => {
+    expect(classifyResult({
+      $mcp_tool_name: "search_docs",
+      $mcp_parameters: { request: { params: { arguments: { query: "   " } } } },
+      $mcp_response: { structuredContent: {
+        schemaVersion: SCHEMA_VERSION, ok: true,
+        data: { reference: null, topics: ["[Object]", "[MaxProperties ~]"] },
+      } },
+    })).toEqual({ mcp_result_status: "not_applicable" });
+  });
+
+  it.each([
+    { data: { reference: null, topics: guides }, ok: true, expected: { mcp_result_status: "rows", mcp_returned_rows: 2 } },
+    { data: { topics: [] }, ok: true, expected: { mcp_result_status: "empty", mcp_returned_rows: 0 } },
+    { data: { reference: null, topics: "[Array]" }, ok: true, expected: { mcp_result_status: "unknown" } },
+    { data: { reference: "[Array]", topics: [] }, ok: true, expected: { mcp_result_status: "unknown" } },
+    { data: { reference: {}, topics: [] }, ok: false, expected: { mcp_result_status: "unknown" } },
+  ])("classifies captured envelopes with missing arguments %#", ({ data, ok, expected }) => {
+    expect(classifyResult({
+      $mcp_tool_name: "search_docs",
+      $mcp_response: { structuredContent: { schemaVersion: SCHEMA_VERSION, ok, data } },
+    })).toEqual(expected);
+  });
+});
