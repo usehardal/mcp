@@ -626,12 +626,20 @@ describe("search_docs result telemetry", () => {
   const catalog = ["## Current", ...topics.map(({ title, path }) => `- [${title}](${root}/${path}.md)`)].join("\n");
 
   beforeEach(() => {
-    // Expire this fixture's cached docs before the route suite uses its own catalog.
-    setSystemTime(new Date("2000-01-01T00:00:00Z"));
+    const now = Date.now();
+    const clockOffset = 10 * 60_000; // Longer than the five-minute docs cache lifetime.
+    const lookupTime = new Date(now + clockOffset);
+    setSystemTime(lookupTime); // Expire cached docs from the route suite.
     const fallback = beaconFixtureFetch();
     spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      const plain = (body: string) => new Response(body, { headers: { "Content-Type": "text/plain" } });
+      const plain = (body: string) => {
+        // The cache records expiry synchronously after starting fetch. Backdate
+        // fixture entries so they are expired when later suites use the real clock.
+        setSystemTime(new Date(now - clockOffset));
+        queueMicrotask(() => setSystemTime(lookupTime));
+        return new Response(body, { headers: { "Content-Type": "text/plain" } });
+      };
       if (url === root + "/llms.txt") return plain(catalog);
       if (url === `${root}/${guides[0]!.path}.md`) return plain(`# Fixture\n## ${section}\n${excerpt}`);
       if (url === `${root}/${guides[1]!.path}.md`) {
