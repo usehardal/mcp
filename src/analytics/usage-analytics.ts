@@ -6,6 +6,7 @@ import { logger } from "../common/logger";
 import { config } from "../config";
 import { toolErrorCodes } from "../tools/output/errors";
 import { aiClientFromName } from "./ai-client";
+import { classifyResult } from "./result-status";
 
 export type UsageAnalytics = {
   instrument(server: McpServer): void;
@@ -44,6 +45,22 @@ function caller(extra: unknown): Caller | undefined {
   };
 }
 
+function requestGroups(who: Caller, tenantId: unknown): Record<string, string> {
+  if (tenantId !== undefined) {
+    if (typeof tenantId !== "string" || !who.tenantIds.includes(tenantId)) return {};
+    const organization = who.tenantOrganizations[tenantId];
+    return { tenant: tenantId, ...(organization ? { organization } : {}) };
+  }
+
+  const tenants = new Set(who.tenantIds);
+  const organizations = new Set(who.tenantIds.map((id) => who.tenantOrganizations[id]));
+  const [organization] = organizations;
+  if (organizations.size !== 1 || !organization) return {};
+
+  const [tenant] = tenants;
+  return { organization, ...(tenants.size === 1 && tenant ? { tenant } : {}) };
+}
+
 /** Our tool error code from a failed call's message, never the message itself. */
 function errorType(message: string) {
   const code = codedErrorMessage.exec(message)?.[1];
@@ -58,30 +75,45 @@ const instrumentOptions: MCPAnalyticsOptions = {
   identify: async (request, extra) => {
     const who = caller(extra);
     if (!who) return null;
-    const tenantId = request.params?.arguments?.tenantId;
-    if (typeof tenantId !== "string" || !who.tenantIds.includes(tenantId)) return { distinctId: who.userId };
-    const organizationId = who.tenantOrganizations[tenantId];
-    return { distinctId: who.userId, groups: { tenant: tenantId, ...(organizationId ? { organization: organizationId } : {}) } };
+    // An empty object clears the SDK's cached groups for this session.
+    return { distinctId: who.userId, groups: requestGroups(who, request.params?.arguments?.tenantId) };
   },
   eventProperties: (_request, extra) => {
     const who = caller(extra);
-    return { app: "hardal-mcp", ai_client: aiClientFromName(who?.clientName ?? null), ...(who?.isInternal ? { is_internal: true } : {}) };
+    return {
+      app: "hardal-mcp",
+      environment: config.nodeEnv,
+      ai_client: aiClientFromName(who?.clientName ?? null),
+      is_internal: who?.isInternal ?? false,
+    };
   },
   beforeSend: (event) => {
     const properties = event.properties;
+    const groups = properties.$groups as Record<string, string> | undefined;
+    if (groups?.organization) properties.organization_id = groups.organization;
+    if (groups?.tenant) properties.tenant_id = groups.tenant;
+    if (event.event === "$mcp_tool_call") {
+      delete properties.mcp_returned_rows;
+      try {
+        Object.assign(properties, classifyResult(properties));
+      } catch {
+        properties.mcp_result_status = "unknown";
+      }
+    }
     delete properties.$mcp_parameters;
     delete properties.$mcp_response;
     if (typeof properties.$mcp_error_message === "string") {
       properties.$mcp_error_type = errorType(properties.$mcp_error_message);
-      delete properties.$mcp_error_message;
     }
+    delete properties.$mcp_error_message;
     return event;
   },
 };
 
 /**
- * Tool-call usage analytics in PostHog: tool, duration, error code, user,
- * tenant and AI client. Arguments, report data and error text are never sent.
+ * Tool-call usage analytics in PostHog: tool, duration, result status and row
+ * count, error code, user, tenant and AI client. Arguments, report data and
+ * error text are never sent.
  * Off unless enabled with a project token; analytics never fails a request.
  */
 export function createUsageAnalytics(
