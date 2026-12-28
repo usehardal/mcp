@@ -36,6 +36,7 @@ function authInfo(extra: Record<string, unknown> = {}): AuthInfo {
       tenantOrganizations: { [tenantId]: organizationId },
       isInternal: true,
       clientName: "Claude",
+      productAnalyticsConsent: true,
       ...extra,
     },
   };

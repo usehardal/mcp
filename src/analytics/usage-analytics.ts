@@ -25,6 +25,7 @@ type Caller = {
   tenantOrganizations: Record<string, string>;
   isInternal: boolean;
   clientName: string | null;
+  productAnalyticsConsent: boolean;
 };
 
 const codedErrorMessage = /^([a-z]+(?:-[a-z]+)*): /;
@@ -42,6 +43,7 @@ function caller(extra: unknown): Caller | undefined {
     tenantOrganizations: (auth.tenantOrganizations ?? {}) as Record<string, string>,
     isInternal: auth.isInternal === true,
     clientName: typeof auth.clientName === "string" ? auth.clientName : null,
+    productAnalyticsConsent: auth.productAnalyticsConsent === true,
   };
 }
 
@@ -85,10 +87,15 @@ const instrumentOptions: MCPAnalyticsOptions = {
       environment: config.nodeEnv,
       ai_client: aiClientFromName(who?.clientName ?? null),
       is_internal: who?.isInternal ?? false,
+      product_analytics_consent: who?.productAnalyticsConsent === true,
     };
   },
   beforeSend: (event) => {
     const properties = event.properties;
+    // Carry the request's consent to this hook, which only receives the event.
+    const consent = properties.product_analytics_consent === true;
+    delete properties.product_analytics_consent;
+    if (!consent) return null;
     const groups = properties.$groups as Record<string, string> | undefined;
     if (groups?.organization) properties.organization_id = groups.organization;
     if (groups?.tenant) properties.tenant_id = groups.tenant;
