@@ -61,6 +61,33 @@ describe("createMcpServer", () => {
     }
   });
 
+  it("delivers the Hardal analysis rules in initialize instructions", async () => {
+    const { server, client } = await connectClient();
+    try {
+      const instructions = client.getInstructions() ?? "";
+      const opening = instructions.slice(0, 512);
+      expect(opening).toContain("Pass tenantId and any selected sourceId where accepted.");
+      expect(opening).toContain("State tenant, source, dates, timezone, currency and attribution in every report answer.");
+      expect(opening).toContain("Use sum / sum for ratios.");
+      expect(opening).toContain("Never sum different currencies.");
+      expect(opening).toContain("Blank is not zero.");
+      expect(opening).toContain("Say what cannot be answered.");
+      expect(opening).toContain("Give the headline, numeric drivers, then caveats.");
+      expect(instructions).toContain("Omit sourceId for get_funnels metadata and saved modes and get_breakdown options for funnel_breakdowns.");
+      expect(instructions).toContain("Report the actual source scope, including the funnel's saved source for saved analysis.");
+      expect(instructions).toContain("get_context does not supply a timezone.");
+      expect(instructions).toContain("Use the timezone actually applied to calendar dates and identify Europe/Istanbul as the default when timezone was omitted.");
+      expect(instructions).toContain("For realtime, state the rolling window.");
+      expect(instructions).toContain("Give the effective attribution model and window when exposed");
+      expect(instructions).toContain("never average ratios");
+      expect(instructions).toContain("A missing or zero denominator makes the ratio unavailable.");
+      expect(instructions).toContain("Attributed conversions alone cannot establish causal lift or justify a budget shift.");
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
   it("does not advertise prompts or resources", async () => {
     const { server, client } = await connectClient();
     try {
