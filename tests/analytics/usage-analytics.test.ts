@@ -1,14 +1,19 @@
-import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, mock, setSystemTime, spyOn } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
+import * as posthogMcp from "@posthog/mcp";
 import { PostHog } from "posthog-node";
 import { createUsageAnalytics, type UsageAnalytics } from "../../src/analytics/usage-analytics";
 import { config } from "../../src/config";
 import { createMcpServer } from "../../src/mcp/server";
 import { resetDiscoveryCache } from "../../src/oauth/discovery";
 import { resetExchangeCache } from "../../src/oauth/exchange-cache";
-import { beaconFixtureFetch, reportScope, resetFixtureState, tenantId } from "../mcp/v1-fixtures";
+import {
+  beaconFixtureFetch, compareArgs, funnelId, page, paths, previewDefinition, reportScope, resetFixtureState, savedScope,
+  sourceScope, tenantId,
+} from "../mcp/v1-fixtures";
+import { beaconFixtures } from "../tools/fixtures";
 
 type SentEvent = { event: string; distinct_id: string; properties: Record<string, unknown> };
 
@@ -16,6 +21,7 @@ const otherTenant = "44444444-4444-4444-8444-444444444444";
 const organizationId = "55555555-5555-4555-8555-555555555555";
 const otherOrganizationId = "66666666-6666-4666-8666-666666666666";
 const posthogOptions = { enabled: true, projectToken: "phc_test", host: "https://eu.i.posthog.com" };
+const selectionKey = config.reports.selectionKey;
 
 function authInfo(extra: Record<string, unknown> = {}): AuthInfo {
   return {
@@ -64,7 +70,10 @@ async function connect(analytics: UsageAnalytics | undefined, auth: AuthInfo = a
 async function run(analytics: UsageAnalytics, auth?: AuthInfo) {
   const { server, client } = await connect(analytics, auth);
   await client.listTools();
-  const ok = await client.callTool({ name: "get_overview", arguments: reportScope });
+  const ok = await client.callTool({
+    name: "get_overview",
+    arguments: { ...reportScope, filters: { city: "private-filter-value" } },
+  });
   const failed = await client.callTool({
     name: "get_overview",
     arguments: { ...reportScope, period: { startDate: "2026-04-07", endDate: "2026-04-01" } },
@@ -81,6 +90,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setSystemTime();
+  config.reports.selectionKey = selectionKey;
   resetDiscoveryCache();
   resetExchangeCache();
   mock.restore();
@@ -113,6 +124,12 @@ describe("usage analytics", () => {
     const failedCode = String((failed.content as Array<{ text: string }>)[0]!.text).split(":")[0];
     expect(calls.map((call) => [call.properties.$mcp_is_error, call.properties.$mcp_error_type ?? null]).sort())
       .toEqual([[false, null], [true, failedCode]].sort());
+    expect(calls.find((call) => call.properties.$mcp_is_error)?.properties.mcp_result_status).toBe("unknown");
+    expect(calls.find((call) => call.properties.$mcp_is_error)?.properties).not.toHaveProperty("mcp_returned_rows");
+    for (const event of sent.filter((event) => event.event !== "$mcp_tool_call")) {
+      expect(event.properties).not.toHaveProperty("mcp_result_status");
+      expect(event.properties).not.toHaveProperty("mcp_returned_rows");
+    }
   });
 
   it.each([
@@ -158,7 +175,15 @@ describe("usage analytics", () => {
     const { analytics, sent } = recordingAnalytics();
     const name = "Example Actor";
     const email = "actor@example.test";
-    const { failed } = await run(analytics, authInfo({ name, email }));
+    const auth = authInfo({ name, email });
+    const { server, client } = await connect(analytics, auth);
+    await client.callTool({
+      name: "get_breakdown",
+      arguments: { ...reportScope, report: "overview", dimension: "browsers" },
+    });
+    await client.close();
+    await server.close();
+    const { failed } = await run(analytics, auth);
     const errorText = (failed.content as Array<{ text: string }>)[0]!.text;
 
     // Everything that may be sent; arguments, responses, error text, intent, model and conversation are not.
@@ -167,15 +192,17 @@ describe("usage analytics", () => {
       "$mcp_duration_ms", "$mcp_error_type", "$mcp_input_keys", "$mcp_interface", "$mcp_is_error",
       "$mcp_listed_tool_names", "$mcp_protocol_version", "$mcp_resource_name", "$mcp_server_name",
       "$mcp_server_version", "$mcp_source", "$mcp_tool_description", "$mcp_tool_name", "ai_client", "app", "environment",
-      "is_internal", "organization_id", "tenant_id",
+      "is_internal", "organization_id", "tenant_id", "mcp_result_status", "mcp_returned_rows",
     ]);
     for (const event of sent) {
       expect(Object.keys(event.properties).filter((key) => !allowed.has(key))).toEqual([]);
     }
+    expect(sent.find((event) => event.properties.$mcp_tool_name === "get_breakdown")?.properties)
+      .toMatchObject({ mcp_result_status: "rows", mcp_returned_rows: 1 });
     const payload = JSON.stringify(sent);
     for (const value of [
       "2026-04-01", "2026-04-07", "Europe/Berlin", reportScope.sourceId, "Chrome", "mcp-token", "delegated-fixture",
-      name, email, errorText,
+      name, email, errorText, "private-filter-value", "/catalog",
     ]) {
       expect(payload).not.toContain(value);
     }
@@ -212,6 +239,13 @@ describe("usage analytics", () => {
     await analytics.shutdown();
   });
 
+  it("keeps the client error and success responses byte-for-byte identical", async () => {
+    setSystemTime(new Date());
+    const off = createUsageAnalytics({ ...posthogOptions, enabled: false });
+    const { analytics } = recordingAnalytics();
+    expect(JSON.stringify(await run(analytics))).toBe(JSON.stringify(await run(off)));
+  });
+
   it("does not fail a tool call when PostHog is down", async () => {
     const { analytics } = recordingAnalytics(true);
     const { ok } = await run(analytics);
@@ -229,5 +263,257 @@ describe("usage analytics", () => {
     createUsageAnalytics({ ...posthogOptions, projectToken: undefined }, create);
 
     expect(created).toBe(0);
+  });
+});
+
+const v1Defaults = {};
+
+const eventsPath = "/reports/events/overview";
+const pageTrendsPath = "/reports/pages/time-series";
+const topPagesPath = "/reports/pages/top";
+const flowPath = "/reports/pages/flow";
+const previewPath = "/funnels/preview";
+const realtimePath = "/reports/realtime";
+
+function stubReports(reports: Record<string, unknown>) {
+  const fallback = beaconFixtureFetch();
+  const prefix = config.oauth.reportsApiResource;
+  spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const path = url.href.startsWith(prefix + "/") ? url.pathname.slice(new URL(prefix).pathname.length) : "";
+    return Object.prototype.hasOwnProperty.call(reports, path) ? Response.json({ success: true, data: reports[path] }) : fallback(input, init);
+  }) as typeof fetch);
+}
+
+function expectResult(sent: SentEvent[], status: string, rows?: number) {
+  const calls = sent.filter((event) => event.event === "$mcp_tool_call");
+  expect(calls).toHaveLength(1);
+  expect(calls[0]!.properties.mcp_result_status).toBe(status);
+  if (rows === undefined) expect(calls[0]!.properties).not.toHaveProperty("mcp_returned_rows");
+  else expect(calls[0]!.properties.mcp_returned_rows).toBe(rows);
+}
+
+type ResultCase = [
+  label: string, tool: string, args: Record<string, unknown>, status: string, rows?: number, reports?: Record<string, unknown>,
+];
+
+const pageTop = { ...reportScope, report: "pages", dimension: "top" };
+const pageFlow = { ...pageTop, dimension: "flow" };
+const aiGraph = { ...reportScope, report: "ai_visibility", dimension: "agentName" };
+const pageTrends = { ...reportScope, report: "page_trends" };
+const noTrend = { ...reportScope, includeTrend: false };
+const preview = { ...reportScope, mode: "preview", definition: previewDefinition };
+const saved = { ...savedScope, funnelId };
+const withBreakdown = { ...saved, breakdown: { keys: ["source"] } };
+const nullMetrics = { totalEvents: { current: null, previous: null, changePct: 0 } };
+const nullSummary = { funnelSummary: { steps: [{ count: null, share: 0 }] } };
+
+const resultCases: ResultCase[] = [
+  ["overview breakdown", "get_breakdown", { ...reportScope, report: "overview", dimension: "browsers" }, "rows", 1],
+  ["legacy top pages", "get_breakdown", { ...reportScope, dimension: "pages" }, "rows", 1],
+  ["top pages", "get_breakdown", pageTop, "rows", 1],
+  ["top pages empty", "get_breakdown", pageTop, "empty", 0, { [topPagesPath]: { rows: [] } }],
+  ["top pages later", "get_breakdown", { ...pageTop, offset: 5 }, "unknown", 0, { [topPagesPath]: { rows: [] } }],
+  ["entry pages", "get_breakdown", { ...pageTop, dimension: "entry" }, "rows", 1],
+  ["exit pages", "get_breakdown", { ...pageTop, dimension: "exit" }, "rows", 1],
+  ["page attribution", "get_breakdown", { ...pageTop, dimension: "attribution" }, "rows", 1],
+  ["page attribution later source page", "get_breakdown", { ...pageTop, dimension: "attribution", pageOffset: 5 }, "unknown", 0,
+    { [topPagesPath]: { rows: [], attributionRows: [] } }],
+  ["acquisition", "get_breakdown", { ...reportScope, dimension: "acquisition" }, "rows", 1],
+  ["acquisition later", "get_breakdown", { ...reportScope, dimension: "acquisition", offset: 5 }, "unknown", 0,
+    { [paths.acquisition]: { trafficDistribution: { rows: [] } } }],
+  ["page agents", "get_breakdown", { ...aiGraph, dimension: "pageAgent" }, "rows", 1],
+  ["page flow", "get_breakdown", pageFlow, "rows", 1],
+  ["page flow empty", "get_breakdown", pageFlow, "empty", 0, { [flowPath]: { edges: [] } }],
+  ["AI graph", "get_breakdown", aiGraph, "rows", 30, v1Defaults],
+  ["AI graph empty", "get_breakdown", aiGraph, "empty", 0, { [paths.graphs]: { points: [] } }],
+  ["events timeline", "get_events", reportScope, "rows", 1],
+  ["events empty timeline and null metrics", "get_events", reportScope, "empty", 0,
+    { [eventsPath]: { metrics: nullMetrics, timeline: [] } }],
+  ["events empty timeline and zero metric", "get_events", reportScope, "rows", 0,
+    { [eventsPath]: { metrics: { totalEvents: { current: 0, previous: null } }, timeline: [] } }],
+  ["events metrics without timeline", "get_events", { ...reportScope, metricsOnly: true }, "rows", undefined, v1Defaults],
+  ["events null metrics without timeline", "get_events", { ...reportScope, metricsOnly: true }, "empty", undefined,
+    { [eventsPath]: { metrics: nullMetrics, timelineEventOptions: [{ eventName: "purchase" }] } }],
+  ["event options", "get_events", { ...reportScope, mode: "options", target: "acquisition" }, "not_applicable"],
+  ["breakdown options", "get_breakdown", { tenantId, mode: "options", target: "funnel_breakdowns" }, "not_applicable"],
+  ["funnel catalog", "get_funnels", sourceScope, "not_applicable"],
+  ["funnel metadata", "get_funnels", { tenantId, mode: "metadata", funnelId }, "not_applicable"],
+  ["workspace context", "get_context", {}, "not_applicable"],
+  ["page trend paths", "get_overview", pageTrends, "rows", 1],
+  ["page trend paths empty", "get_overview", pageTrends, "empty", 0, { [pageTrendsPath]: { pagePaths: [], series: [] } }],
+  ["page trend paths later", "get_overview", { ...pageTrends, pagePathOffset: 5 }, "unknown", 0,
+    { [pageTrendsPath]: { pagePaths: [], series: [] } }],
+  ["overview totals without trend", "get_overview", noTrend, "rows"],
+  ["overview null totals without trend", "get_overview", noTrend, "empty", undefined, {
+    [paths.overview]: { scoreCards: { sessions: { value: null, previousValue: null, change: 0 } }, timeSeries: [page] },
+  }],
+  ["overview zero totals", "get_overview", noTrend, "rows", undefined, { [paths.overview]: { scoreCards: { sessions: 0 } } }],
+  ["overview null totals with empty series", "get_overview", reportScope, "empty", undefined, {
+    [paths.overview]: { scoreCards: { sessions: null }, timeSeries: [] },
+  }],
+  ["overview trend with no measured totals", "get_overview", reportScope, "rows", undefined,
+    { [paths.overview]: { scoreCards: { sessions: null }, timeSeries: [page] } }],
+  ["session metrics", "get_overview", { ...reportScope, report: "sessions" }, "rows"],
+  ["commerce scores and trend", "get_overview", { ...reportScope, report: "commerce" }, "rows"],
+  ["AI totals and series", "get_overview", { ...reportScope, report: "ai_visibility" }, "rows"],
+  ["page metrics", "get_overview", { ...reportScope, report: "pages" }, "rows"],
+  ["realtime totals", "get_overview", { ...sourceScope, report: "realtime" }, "rows"],
+  ["realtime null and absent totals", "get_overview", { ...sourceScope, report: "realtime" }, "empty", undefined,
+    { [realtimePath]: { windowMinutes: 5, sessions: null } }],
+  ["realtime zero", "get_overview", { ...sourceScope, report: "realtime" }, "rows", undefined, { [realtimePath]: { events: 0 } }],
+  ["period comparison", "compare_periods", compareArgs, "rows"],
+  ["period comparison all null", "compare_periods", compareArgs, "empty", undefined, { [paths.overview]: { scoreCards: {} } }],
+  ["funnel preview", "get_funnels", preview, "rows", 1],
+  ["funnel preview no steps", "get_funnels", preview, "empty", 0, { [previewPath]: { steps: [] } }],
+  ["funnel preview null steps", "get_funnels", preview, "empty", 1, { [previewPath]: { steps: [{ value: null }] } }],
+  ["saved funnel summary", "get_funnels", saved, "rows"],
+  ["saved funnel summary without steps", "get_funnels", saved, "empty", undefined, v1Defaults],
+  ["saved funnel summary with null steps", "get_funnels", saved, "empty", undefined, { [paths.summary]: nullSummary }],
+  ["saved funnel breakdown", "get_funnels", withBreakdown, "rows", 1],
+  ["saved funnel breakdown without rows or step counts", "get_funnels", withBreakdown, "empty", 0, {
+    [paths.summary]: nullSummary, [paths.breakdown]: { breakdownTable: { rows: [] } },
+  }],
+  ["saved funnel breakdown without rows but with summary counts", "get_funnels", withBreakdown, "rows", 0, {
+    [paths.breakdown]: { breakdownTable: { rows: [] } },
+  }],
+  ["saved funnel breakdown on a later page", "get_funnels", { ...saved, breakdown: { offset: 10 } }, "unknown", 0, {
+    [paths.summary]: nullSummary, [paths.breakdown]: { breakdownTable: { rows: [] } },
+  }],
+  ["unrecognized breakdown", "get_breakdown", { ...reportScope, dimension: "events" }, "unknown"],
+  ["unrecognized report", "get_overview", reportScope, "unknown", undefined, { [paths.overview]: { somethingElse: [] } }],
+  ["unreadable timeline", "get_events", reportScope, "unknown", undefined, { [eventsPath]: { metrics: nullMetrics, timeline: "[Array]" } }],
+];
+
+describe("tool result telemetry", () => {
+  it.each(resultCases)("%s", async (...[_label, name, args, status, rows, reports]: ResultCase) => {
+    stubReports(reports === v1Defaults ? {} : { ...beaconFixtures, ...reports });
+    setSystemTime(new Date());
+    const { analytics, sent } = recordingAnalytics();
+    const call = { name, arguments: args };
+    const baseline = await connect(undefined);
+    const { server, client } = await connect(analytics);
+    try {
+      const result = await client.callTool(call);
+      expect(result.isError).toBeUndefined();
+      expect(JSON.stringify(result)).toBe(JSON.stringify(await baseline.client.callTool(call)));
+    } finally {
+      await baseline.client.close();
+      await baseline.server.close();
+      await client.close();
+      await server.close();
+      await analytics.shutdown();
+    }
+    expectResult(sent, status, rows);
+  });
+
+  it("counts commerce items, grouped items and attribution at the public report.rows path", async () => {
+    config.reports.selectionKey = Buffer.alloc(32, 73).toString("base64url");
+    const { analytics, sent } = recordingAnalytics();
+    const { server, client } = await connect(analytics);
+    const scope = { ...reportScope, report: "commerce" };
+    const call = async (dimension: string, args: Record<string, unknown>) => {
+      const result = await client.callTool({ name: "get_breakdown", arguments: { ...scope, dimension, ...args } });
+      expect(result.isError).toBeUndefined();
+      const envelope = result.structuredContent as { data: { report: { rows: { selectionId?: string }[] } } };
+      expect(envelope.data.report.rows).toHaveLength(1);
+      return envelope.data.report.rows[0]?.selectionId;
+    };
+    let selectionId: string | undefined;
+    try {
+      selectionId = await call("items", { groupBy: "brand" });
+      expect(selectionId).toBeString();
+      await call("group_items", { selectionId });
+      await call("attribution", { selectionId });
+    } finally {
+      await client.close();
+      await server.close();
+      await analytics.shutdown();
+    }
+    const toolCalls = sent.filter((event) => event.event === "$mcp_tool_call");
+    expect(toolCalls).toHaveLength(3);
+    for (const event of toolCalls) expectResult([event], "rows", 1);
+    expect(JSON.stringify(sent)).not.toContain(selectionId!);
+    expect(JSON.stringify(sent)).not.toContain("sku-1");
+  });
+});
+
+function inspectToolCapture(inspect: (properties: Record<string, unknown>) => void) {
+  const instrument = posthogMcp.instrument;
+  spyOn(posthogMcp, "instrument").mockImplementation((server, posthog, options) =>
+    instrument(server, posthog, {
+      ...options,
+      beforeSend: (event) => {
+        if (event.event === "$mcp_tool_call") inspect(event.properties);
+        return options?.beforeSend?.(event);
+      },
+    }));
+}
+
+describe("PostHog SDK capture handling", () => {
+  it.each([
+    { size: 0, status: "rows", count: 125 },
+    { size: 800, status: "unknown", count: undefined },
+  ])("handles SDK breadth and byte limits for a $size character row label", async ({ size, status, count }) => {
+    const edges = Array.from({ length: 125 }, () => ({ from: "/", to: "/catalog", label: "x".repeat(size) }));
+    stubReports({ [flowPath]: { edges } });
+    // Assert outside the callback so the SDK cannot swallow an assertion.
+    let capture: Record<string, unknown> | undefined;
+    inspectToolCapture((properties) => { capture = { ...properties }; });
+    const { analytics, sent } = recordingAnalytics();
+    const { server, client } = await connect(analytics);
+    try {
+      const reply = await client.callTool({ name: "get_breakdown", arguments: { ...pageFlow, steps: 3, limit: 50 } });
+      expect(reply.isError).toBeUndefined();
+      expect(reply.structuredContent).toMatchObject({ data: { report: { edges } } });
+    } finally {
+      await client.close();
+      await server.close();
+      await analytics.shutdown();
+    }
+
+    expect(capture?.$mcp_parameters).toMatchObject({
+      request: { params: { name: "get_breakdown", arguments: { report: "pages", dimension: "flow", limit: 50 } } },
+    });
+    const response = capture?.$mcp_response as {
+      content: { type: string; text: string }[];
+      structuredContent: { data: { report: { edges: unknown } } };
+    };
+    expect(response.structuredContent).toBeDefined();
+    if (size === 0) {
+      expect(response.structuredContent.data.report.edges).toEqual([...edges.slice(0, 100), "[MaxProperties ~]"]);
+      expect(JSON.parse(response.content[1]!.text).data.report.edges).toEqual(edges);
+    } else {
+      expect(response.content[1]!.text.endsWith("...")).toBe(true);
+      expect(() => JSON.parse(response.content[1]!.text)).toThrow(SyntaxError);
+    }
+    expectResult(sent, status, count);
+    expect(JSON.stringify(sent)).not.toContain("/catalog");
+  });
+
+  it("handles serialized capture properties", async () => {
+    inspectToolCapture((properties) => {
+      properties.$mcp_response = JSON.stringify(properties.$mcp_response);
+      properties.$mcp_parameters = JSON.stringify(properties.$mcp_parameters);
+    });
+    const { analytics, sent } = recordingAnalytics();
+    await run(analytics);
+    expectResult(sent.filter((event) => event.properties.$mcp_is_error !== true), "rows");
+  });
+
+  it("still sends the event and preserves the client result if classification throws", async () => {
+    inspectToolCapture((properties) => {
+      if (properties.$mcp_is_error !== true) Object.defineProperty(properties, "$mcp_response", {
+        configurable: true,
+        get() { throw new Error("private-classification-failure"); },
+      });
+    });
+    const { analytics, sent } = recordingAnalytics();
+    const { ok } = await run(analytics);
+    expect(ok.isError).toBeUndefined();
+    expectResult(sent.filter((event) => event.properties.$mcp_is_error !== true), "unknown");
+    expect(JSON.stringify(sent)).not.toContain("private-classification-failure");
+    expect(JSON.stringify(sent)).not.toContain("$mcp_response");
+    expect(JSON.stringify(sent)).not.toContain("$mcp_parameters");
   });
 });
