@@ -4,11 +4,13 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import * as posthogMcp from "@posthog/mcp";
 import { PostHog } from "posthog-node";
+import { classifyResult } from "../../src/analytics/result-status";
 import { createUsageAnalytics, type UsageAnalytics } from "../../src/analytics/usage-analytics";
 import { config } from "../../src/config";
 import { createMcpServer } from "../../src/mcp/server";
 import { resetDiscoveryCache } from "../../src/oauth/discovery";
 import { resetExchangeCache } from "../../src/oauth/exchange-cache";
+import { SCHEMA_VERSION } from "../../src/tools/output/errors";
 import {
   beaconFixtureFetch, compareArgs, funnelId, page, paths, previewDefinition, reportScope, resetFixtureState, savedScope,
   sourceScope, tenantId,
@@ -451,9 +453,93 @@ function inspectToolCapture(inspect: (properties: Record<string, unknown>) => vo
 }
 
 describe("PostHog SDK capture handling", () => {
+  const truncatedRows = [{ value: null, count: null }, "[MaxProperties ~]"];
+
+  it.each([
+    ["get_breakdown", { reportType: "overview", report: { rows: truncatedRows } }],
+    ["get_breakdown", { reportType: "acquisition", report: { trafficDistribution: { rows: truncatedRows } } }],
+    ["get_overview", { reportType: "page_trends", report: { pagePaths: ["/catalog", "[MaxProperties ~]"] } }],
+    ["get_funnels", { mode: "preview", report: { steps: truncatedRows } }],
+    ["get_funnels", { report: { funnelSummary: { steps: truncatedRows } } }],
+    ["get_funnels", { report: { breakdown: { rows: truncatedRows } } }],
+  ])("recognizes partial row lists for %s", (tool, data) => {
+    expect(classifyResult({
+      $mcp_tool_name: tool,
+      $mcp_response: { structuredContent: { schemaVersion: SCHEMA_VERSION, ok: true, data } },
+    })).toEqual({ mcp_result_status: "rows" });
+  });
+
+  it.each([
+    ['{"timeline":["[Object]","[Array]","[MaxProperties ~]"'],
+    ['{"timeline":[{"eventCount":3,"eventName":"unfinished'],
+    ['{"other":[{"eventCount":3}],"timeline":['],
+    ['{"timeline":[],"other":"unfinished'],
+  ])("keeps status unknown without a complete row in a truncated timeline", (reportPrefix) => {
+    const structuredContent = {
+      schemaVersion: SCHEMA_VERSION, ok: true,
+      data: { report: { timeline: ["[Object]", "[Array]", "[MaxProperties ~]"] } },
+    };
+    const text = `{"schemaVersion":"${SCHEMA_VERSION}","ok":true,"data":{"report":${reportPrefix}...`;
+    expect(classifyResult({
+      $mcp_tool_name: "get_events",
+      $mcp_response: { structuredContent, content: [{ type: "text" }, { type: "text", text }] },
+    })).toEqual({ mcp_result_status: "unknown" });
+  });
+
+  const points = Array.from({ length: 30 }, (_, day) =>
+    Array.from({ length: 20 }, (_, path) => ({
+      date: `2026-04-${String(day + 1).padStart(2, "0")}`,
+      categoryValue: `/private-ai-graph-page-${path}`,
+      visits: day + path + 1,
+    })),
+  ).flat();
+  const timeline = Array.from({ length: 400 }, (_, hour) => ({
+    timestamp: new Date(Date.UTC(2026, 3, 1, hour)).toISOString(),
+    eventName: "private-hourly-analytics-event",
+    eventCount: hour + 1,
+  }));
+
+  it.each([
+    {
+      name: "get_breakdown", path: paths.graphs, key: "points", rows: points, privateValue: points[0]!.categoryValue,
+      args: { ...aiGraph, dimension: "pagePath", period: { startDate: "2026-04-01", endDate: "2026-04-30" } },
+    },
+    {
+      name: "get_events", path: eventsPath, key: "timeline", rows: timeline, privateValue: timeline[0]!.eventName,
+      args: { ...reportScope, interval: "hour", period: { startDate: "2026-04-01", endDate: "2026-04-17" } },
+    },
+  ])("records rows when the SDK truncates both copies of $key", async ({ name, path, key, rows, privateValue, args }) => {
+    stubReports({ [path]: { [key]: rows } });
+    let capture: Record<string, unknown> | undefined;
+    inspectToolCapture((properties) => { capture = { ...properties }; });
+    const { analytics, sent } = recordingAnalytics();
+    const { server, client } = await connect(analytics);
+    try {
+      const reply = await client.callTool({ name, arguments: args });
+      expect(reply.isError).toBeUndefined();
+      expect(reply.structuredContent).toMatchObject({ data: { report: { [key]: rows } } });
+    } finally {
+      await client.close();
+      await server.close();
+      await analytics.shutdown();
+    }
+
+    const response = capture?.$mcp_response as { content: { text: string }[] };
+    expect(response).toMatchObject({
+      structuredContent: { data: { report: { [key]: [...rows.slice(0, 100), "[MaxProperties ~]"] } } },
+    });
+    expect(response.content[1]!.text.endsWith("...")).toBe(true);
+    expect(() => JSON.parse(response.content[1]!.text)).toThrow(SyntaxError);
+    expectResult(sent, "rows");
+    const payload = JSON.stringify(sent);
+    expect(payload).not.toContain(privateValue);
+    expect(payload).not.toContain("$mcp_response");
+    expect(payload).not.toContain("$mcp_parameters");
+  });
+
   it.each([
     { size: 0, status: "rows", count: 125 },
-    { size: 800, status: "unknown", count: undefined },
+    { size: 800, status: "rows", count: undefined },
   ])("handles SDK breadth and byte limits for a $size character row label", async ({ size, status, count }) => {
     const edges = Array.from({ length: 125 }, () => ({ from: "/", to: "/catalog", label: "x".repeat(size) }));
     stubReports({ [flowPath]: { edges } });
@@ -484,6 +570,9 @@ describe("PostHog SDK capture handling", () => {
       expect(response.structuredContent.data.report.edges).toEqual([...edges.slice(0, 100), "[MaxProperties ~]"]);
       expect(JSON.parse(response.content[1]!.text).data.report.edges).toEqual(edges);
     } else {
+      expect(response.structuredContent.data.report.edges).toEqual([
+        ...Array.from({ length: 100 }, () => "[Object]"), "[MaxProperties ~]",
+      ]);
       expect(response.content[1]!.text.endsWith("...")).toBe(true);
       expect(() => JSON.parse(response.content[1]!.text)).toThrow(SyntaxError);
     }
