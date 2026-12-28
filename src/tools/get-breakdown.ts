@@ -17,6 +17,10 @@ import { reportOutput } from "./output/tool-outputs";
 
 const pagedKeys = [...calendarKeys, "limit", "offset"];
 const aiFilterDimensions = ["agentType", ...aiGraphDimensions];
+const acquisitionSubgroupFields = acquisitionDistributionFields.exclude(["channel"]).options;
+const defaultChannelColumns = [
+  "channel", "sessions", "conversions", "conversion_rate", "bounce_rate", "revenue", "revenue_per_conversion",
+];
 const overviewRows = {
   channels: ["acquisitionBreakdowns", "channels"],
   sources: ["acquisitionBreakdowns", "sources"],
@@ -92,12 +96,16 @@ async function acquisition(input: BreakdownInput, authInfo: AuthInfo | undefined
   const { query, filters, range, scope } = calendarQuery(input);
   const { interval = "day", limit = 20, offset = 0, sortDirection, sortEventMetricName } = input;
   validatePointBudget(range, interval);
-  const groupBy = input.groupBy === undefined || input.groupBy === "none"
+  const requestedGroupBy = input.groupBy === undefined || input.groupBy === "none"
     ? input.groupBy
     : acquisitionDistributionFields.parse(input.groupBy);
+  const defaultChannelGrouping = dimension === "channels" && input.groupBy === undefined
+    && !acquisitionSubgroupFields.some((field) => sortBy === field || columns?.includes(field));
+  const groupBy = defaultChannelGrouping ? "channel" : requestedGroupBy;
+  const appliedColumns = columns ?? (defaultChannelGrouping ? defaultChannelColumns : undefined);
   const { data } = await reportsApiRequest<ReportRow>(authInfo, "/reports/acquisition", {
     ...query, ...acquisitionQuery(selected), interval, trafficScope,
-    breakdownMode: dimension, groupBy, columns: columns?.join(","), limit, offset,
+    breakdownMode: dimension, groupBy, columns: appliedColumns?.join(","), limit, offset,
     sortBy, sortDirection, sortEventMetricName,
   });
   const controls = data.controls as ReportRow | undefined;
@@ -114,7 +122,7 @@ async function acquisition(input: BreakdownInput, authInfo: AuthInfo | undefined
     context: {
       previousRange: data.previousRange, interval, currency: data.currency, pagination: page,
       applied: appliedAcquisitionControls(
-        { ...selected, trafficScope: consent, groupBy, columns, sortBy, sortDirection, sortEventMetricName }, controls,
+        { ...selected, trafficScope: consent, groupBy, columns: appliedColumns, sortBy, sortDirection, sortEventMetricName }, controls,
       ),
     },
   });
