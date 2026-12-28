@@ -8,6 +8,7 @@ import { registerGetContextTool } from "../tools/get-context";
 import { registerGetEventsTool } from "../tools/get-events";
 import { registerGetFunnelsTool } from "../tools/get-funnels";
 import { registerGetOverviewTool } from "../tools/get-overview";
+import { registerSearchDocsTool } from "../tools/search-docs";
 import { answerPolicy } from "./answer-policy";
 
 const inputValidationMessage = /^(?:MCP error -?\d+: )?(?:Input validation error: )?Invalid arguments for tool /;
@@ -33,5 +34,6 @@ export function createMcpServer(analytics: UsageAnalytics = usageAnalytics) {
   registerComparePeriodsTool(server);
   registerGetEventsTool(server);
   registerGetFunnelsTool(server);
+  registerSearchDocsTool(server);
   return server;
 }
