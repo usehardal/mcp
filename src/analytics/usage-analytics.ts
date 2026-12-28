@@ -44,6 +44,22 @@ function caller(extra: unknown): Caller | undefined {
   };
 }
 
+function requestGroups(who: Caller, tenantId: unknown): Record<string, string> {
+  if (tenantId !== undefined) {
+    if (typeof tenantId !== "string" || !who.tenantIds.includes(tenantId)) return {};
+    const organization = who.tenantOrganizations[tenantId];
+    return { tenant: tenantId, ...(organization ? { organization } : {}) };
+  }
+
+  const tenants = new Set(who.tenantIds);
+  const organizations = new Set(who.tenantIds.map((id) => who.tenantOrganizations[id]));
+  const [organization] = organizations;
+  if (organizations.size !== 1 || !organization) return {};
+
+  const [tenant] = tenants;
+  return { organization, ...(tenants.size === 1 && tenant ? { tenant } : {}) };
+}
+
 /** Our tool error code from a failed call's message, never the message itself. */
 function errorType(message: string) {
   const code = codedErrorMessage.exec(message)?.[1];
@@ -58,17 +74,23 @@ const instrumentOptions: MCPAnalyticsOptions = {
   identify: async (request, extra) => {
     const who = caller(extra);
     if (!who) return null;
-    const tenantId = request.params?.arguments?.tenantId;
-    if (typeof tenantId !== "string" || !who.tenantIds.includes(tenantId)) return { distinctId: who.userId };
-    const organizationId = who.tenantOrganizations[tenantId];
-    return { distinctId: who.userId, groups: { tenant: tenantId, ...(organizationId ? { organization: organizationId } : {}) } };
+    // An empty object clears the SDK's cached groups for this session.
+    return { distinctId: who.userId, groups: requestGroups(who, request.params?.arguments?.tenantId) };
   },
   eventProperties: (_request, extra) => {
     const who = caller(extra);
-    return { app: "hardal-mcp", ai_client: aiClientFromName(who?.clientName ?? null), ...(who?.isInternal ? { is_internal: true } : {}) };
+    return {
+      app: "hardal-mcp",
+      environment: config.nodeEnv,
+      ai_client: aiClientFromName(who?.clientName ?? null),
+      is_internal: who?.isInternal ?? false,
+    };
   },
   beforeSend: (event) => {
     const properties = event.properties;
+    const groups = properties.$groups as Record<string, string> | undefined;
+    if (groups?.organization) properties.organization_id = groups.organization;
+    if (groups?.tenant) properties.tenant_id = groups.tenant;
     delete properties.$mcp_parameters;
     delete properties.$mcp_response;
     if (typeof properties.$mcp_error_message === "string") {
