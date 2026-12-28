@@ -14,6 +14,7 @@ export type IntrospectionResult =
       tenantOrganizations: Record<string, string>;
       isInternal: boolean;
       clientName: string | null;
+      productAnalyticsConsent: boolean;
       resource: string | null;
       expiresAt: number | null;
     };
@@ -29,6 +30,7 @@ type IntrospectionResponse = {
   tenant_organizations?: Record<string, string>;
   is_internal?: boolean;
   client_name?: string | null;
+  product_analytics_consent?: unknown;
 };
 
 export async function introspectToken(token: string): Promise<IntrospectionResult> {
@@ -64,6 +66,7 @@ export async function introspectToken(token: string): Promise<IntrospectionResul
     tenantOrganizations: body.tenant_organizations ?? {},
     isInternal: body.is_internal === true,
     clientName: body.client_name ?? null,
+    productAnalyticsConsent: body.product_analytics_consent === true,
     resource: body.aud ?? null,
     expiresAt: body.exp ?? null,
   };

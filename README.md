@@ -104,6 +104,8 @@ Every tool returns aggregates only — counts, totals, rankings, time series —
 
 To see how the server is used, it sends usage metadata to Hardal's product analytics (PostHog): which tool was called, how long it took, the error code when it failed, the argument names, the AI app and MCP client, and your Hardal user, workspace and organization IDs. Argument values, report data, error text and your conversation are never sent. Usage analytics is off unless `POSTHOG_ENABLED` and `POSTHOG_PROJECT_TOKEN` are set.
 
+Usage analytics also requires Beacon to return an affirmative product analytics consent flag for the current request.
+
 Questions or a vulnerability to report: **support@usehardal.com**.
 
 ## License

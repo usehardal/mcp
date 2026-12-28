@@ -64,6 +64,7 @@ export const mcpRoutes = new Elysia().all("/", async ({ request, body }) => {
       tenantOrganizations: introspection.tenantOrganizations,
       isInternal: introspection.isInternal,
       clientName: introspection.clientName,
+      productAnalyticsConsent: introspection.productAnalyticsConsent,
     },
   };
 
