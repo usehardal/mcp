@@ -11,6 +11,7 @@ const EXPECTED_TOOLS = [
   "get_events",
   "get_funnels",
   "search_docs",
+  "get_setup_guidance",
 ];
 
 async function connectClient() {
@@ -102,7 +103,7 @@ describe("createMcpServer", () => {
     }
   });
 
-  it("registers all seven tools with object input schemas", async () => {
+  it("registers all eight tools with object input schemas", async () => {
     const { server, client } = await connectClient();
     try {
       const { tools } = await client.listTools();

@@ -608,6 +608,17 @@ describe("PostHog SDK capture handling", () => {
   });
 });
 
+it.each([
+  [{ skills: [{ name: "hardal-setup" }] }, "not_applicable"],
+  [{ mode: "manual" }, "not_applicable"],
+  [{}, "unknown"],
+] as const)("classifies setup guidance without counting report rows %#", (data, status) => {
+  expect(classifyResult({
+    $mcp_tool_name: "get_setup_guidance",
+    $mcp_response: { structuredContent: { schemaVersion: SCHEMA_VERSION, ok: true, data } },
+  })).toEqual({ mcp_result_status: status });
+});
+
 describe("search_docs result telemetry", () => {
   const root = "https://docs.usehardal.com";
   const title = "Telemetry fixture guide";

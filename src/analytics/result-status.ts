@@ -234,6 +234,8 @@ function classify(tool: unknown, envelope: Fields | undefined, args: Fields | un
       }
       return pageResult(countRows(topics), 0);
     }
+    case "get_setup_guidance":
+      return Array.isArray(data.skills) || data.mode === "manual" ? result("not_applicable") : unknownResult;
     case "get_context":
       return Array.isArray(data.tenants) ? result("not_applicable") : unknownResult;
     case "compare_periods":
