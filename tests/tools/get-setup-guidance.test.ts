@@ -189,6 +189,21 @@ test("returns only approved discovery fields and manual guidance for the four ex
   }
 });
 
+test("hides hardal-setup-debug from discovery while its guidance is unavailable", async () => {
+  const { handle, state } = fixture();
+  state.addedSkill = true;
+  const extra = requestExtra(auth());
+  for (const workflow of ["debug", "hardal-setup-debug"]) {
+    const result = await handle({ workflow }, extra);
+    expect(result.content[0]).toEqual({ type: "text", text: "No setup guidance is available for this request." });
+    expect(result.structuredContent?.data).toEqual({});
+  }
+  expect((await handle({}, extra)).structuredContent?.data).toEqual({
+    skills: [{ name: "hardal-setup", description: "Setup instructions" }],
+    clarification, workflows: ["web", "mobile", "backend", "ai-visibility"],
+  });
+});
+
 test("rejects invalid selectors before reading and returns no guidance for unknown or inherited keys", async () => {
   const { calls, handle } = fixture();
   const extra = requestExtra(auth());
@@ -265,8 +280,9 @@ test("observes additions, pinned reference changes, withdrawals and outages afte
   state.now += cacheLifetime - 1;
   expect((await handle({}, extra)).structuredContent?.data).toEqual(initial);
   state.now++;
-  expect((await handle({}, extra)).structuredContent?.data).toMatchObject({
-    skills: [{ name: "hardal-setup" }, { name: "hardal-setup-debug" }],
+  expect((await handle({}, extra)).structuredContent?.data).toEqual({
+    skills: [{ name: "hardal-setup", description: "Setup instructions" }],
+    clarification,
     workflows: ["web", "mobile", "backend", "ai-visibility", "storefront"],
   });
   expect((await handle({ workflow: "storefront" }, extra)).structuredContent?.data).toHaveProperty("mode", "manual");

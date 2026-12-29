@@ -39,7 +39,8 @@ export function createGetSetupGuidanceHandler(source = readSkills, now = Date.no
         : emptyGuidance();
     }
 
-    const entries = await awaitWithDeadline(source(canReadGuidance));
+    const entries = (await awaitWithDeadline(source(canReadGuidance)))
+      .filter(entry => entry.name !== "hardal-setup-debug");
     if (!entries.length || !canReadGuidance()) return emptyGuidance();
     const setup = entries.find(entry => entry.name === "hardal-setup")?.setup;
     return envelope("Choose a setup workflow to get manual guidance.", catalogContext(), {
