@@ -90,6 +90,21 @@ describe("createMcpServer", () => {
     }
   });
 
+  it("offers a scope check without requesting a report on connection", async () => {
+    const { server, client } = await connectClient();
+    try {
+      const instructions = client.getInstructions();
+      expect(instructions).toContain("Which Hardal workspace, tenant and source am I connected to? Can you confirm the timezone, reporting currency and data start date?");
+      expect(instructions).toContain("Use only get_context for this check");
+      expect(instructions).toContain("Timezone and data start date are unavailable from get_context");
+      expect(instructions).toContain("If reportingCurrency is null, say it is unknown");
+      expect(instructions).toContain("Ask the user to choose when the scope is ambiguous");
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
   it("does not advertise prompts or resources", async () => {
     const { server, client } = await connectClient();
     try {
