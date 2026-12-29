@@ -38,6 +38,14 @@ https://mcp.hardal.ai
 
 There are no API keys or tokens to copy — sign-in and workspace access are handled through OAuth.
 
+## Check your connection
+
+After signing in, ask your assistant:
+
+> Which Hardal workspace, tenant and source am I connected to? Can you confirm the timezone, reporting currency and data start date?
+
+The assistant can use `get_context` to list authorized workspaces and sources without running a report. Choose the tenant and source if there are several. Confirm the timezone and data start date separately. The connection does not supply either value, and reporting currency may be unset.
+
 ## Tools
 
 The [report coverage matrix](docs/report-coverage.md) lists each tool variant, its Beacon endpoint, and the supported inputs.
