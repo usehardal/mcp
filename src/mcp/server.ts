@@ -8,6 +8,7 @@ import { registerGetContextTool } from "../tools/get-context";
 import { registerGetEventsTool } from "../tools/get-events";
 import { registerGetFunnelsTool } from "../tools/get-funnels";
 import { registerGetOverviewTool } from "../tools/get-overview";
+import { registerGetSetupGuidanceTool } from "../tools/get-setup-guidance";
 import { registerSearchDocsTool } from "../tools/search-docs";
 import { answerPolicy } from "./answer-policy";
 
@@ -35,5 +36,6 @@ export function createMcpServer(analytics: UsageAnalytics = usageAnalytics) {
   registerGetEventsTool(server);
   registerGetFunnelsTool(server);
   registerSearchDocsTool(server);
+  registerGetSetupGuidanceTool(server);
   return server;
 }

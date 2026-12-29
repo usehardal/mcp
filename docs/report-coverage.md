@@ -6,6 +6,7 @@ For calendar reports, common scope means an authorized tenant, optional source, 
 
 | MCP tool and variant | Beacon operation | Supported inputs beyond common scope | Result |
 | --- | --- | --- | --- |
+| `get_setup_guidance` | None (verified public Hardal Skills release) | Omit `workflow` for discovery or supply an exact listed key. Discovery omits `hardal-setup-debug` while unavailable. | Manual guide, pinned source, prerequisites and required evidence. Requires an unexpired `reports:read` grant. No scripts, customer data or setup checks. |
 | `search_docs` | None (public documentation) | Optional English title fragment or listed path in `query`, optional exact `section` | Title or keyword suggestions, or verified public Markdown with URL, headings and truncation flag. Full pages up to 8,000 characters take precedence over Reader suggestions. No tenant scope or report data. |
 | `get_context` | `GET /v1/workspace/access` | Limit, offset | Authorized tenants, organizations, sources and reporting currency (`null` when the tenant has none) |
 | `get_overview` overview | `GET /v1/reports/overview` | Interval, optional includeTrend, path, channel, marketing source, device, OS, country, city, event name | Scorecards, previous scorecards and aggregate time series (left out when `includeTrend` is false) |

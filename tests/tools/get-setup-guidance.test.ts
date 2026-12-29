@@ -1,11 +1,14 @@
-import { expect, spyOn, test } from "bun:test";
+import { afterEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import { logger } from "../../src/common/logger";
 import { config } from "../../src/config";
+import { reserveReportRequests } from "../../src/reports/rate-limit";
 import { repository } from "../../src/skills/catalog";
 import { createSkillSource } from "../../src/skills/release";
 import { createGetSetupGuidanceHandler } from "../../src/tools/get-setup-guidance";
+
+afterEach(() => setSystemTime());
 
 const owner = "usehardal/hardal-skills";
 const revision = "a".repeat(40);
@@ -139,6 +142,21 @@ test("requires reports:read in valid, unexpired trusted auth before a cold or wa
   expect(calls).toHaveLength(count);
 });
 
+test("returns a retryable quota error before fetching setup guidance", async () => {
+  const { handle, calls } = fixture();
+  const userId = "setup-quota-user";
+  reserveReportRequests(userId, config.reports.rateLimitPerMinute);
+  const result = await handle({}, requestExtra(auth({ extra: { userId } })));
+  expect(result.isError).toBe(true);
+  const block = result.content[1];
+  if (block?.type !== "text") throw new Error("Expected error envelope");
+  const { error } = JSON.parse(block.text);
+  expect(error.code).toBe("quota-exceeded");
+  expect(error.retryable).toBe(true);
+  expect(error.retryAfterSeconds).toBeGreaterThan(0);
+  expect(calls).toEqual([]);
+});
+
 test("returns only approved discovery fields and manual guidance for the four exact keys", async () => {
   const { calls, handle, workflows } = fixture();
   const extra = requestExtra(auth());
@@ -171,6 +189,21 @@ test("returns only approved discovery fields and manual guidance for the four ex
   }
 });
 
+test("hides hardal-setup-debug from discovery while its guidance is unavailable", async () => {
+  const { handle, state } = fixture();
+  state.addedSkill = true;
+  const extra = requestExtra(auth());
+  for (const workflow of ["debug", "hardal-setup-debug"]) {
+    const result = await handle({ workflow }, extra);
+    expect(result.content[0]).toEqual({ type: "text", text: "No setup guidance is available for this request." });
+    expect(result.structuredContent?.data).toEqual({});
+  }
+  expect((await handle({}, extra)).structuredContent?.data).toEqual({
+    skills: [{ name: "hardal-setup", description: "Setup instructions" }],
+    clarification, workflows: ["web", "mobile", "backend", "ai-visibility"],
+  });
+});
+
 test("rejects invalid selectors before reading and returns no guidance for unknown or inherited keys", async () => {
   const { calls, handle } = fixture();
   const extra = requestExtra(auth());
@@ -192,6 +225,7 @@ test("rejects invalid selectors before reading and returns no guidance for unkno
 });
 
 test("coalesces the refresh and returns empty guidance after expiry or revocation during the read", async () => {
+  setSystemTime(new Date()); // Compare complete envelopes with identical catalog timestamps.
   const { calls, handle, pauseRefresh, state } = fixture();
   const resume = pauseRefresh();
   const expiring = handle({ workflow: "web" }, requestExtra(auth({ expiresAt: 1 })));
@@ -246,8 +280,9 @@ test("observes additions, pinned reference changes, withdrawals and outages afte
   state.now += cacheLifetime - 1;
   expect((await handle({}, extra)).structuredContent?.data).toEqual(initial);
   state.now++;
-  expect((await handle({}, extra)).structuredContent?.data).toMatchObject({
-    skills: [{ name: "hardal-setup" }, { name: "hardal-setup-debug" }],
+  expect((await handle({}, extra)).structuredContent?.data).toEqual({
+    skills: [{ name: "hardal-setup", description: "Setup instructions" }],
+    clarification,
     workflows: ["web", "mobile", "backend", "ai-visibility", "storefront"],
   });
   expect((await handle({ workflow: "storefront" }, extra)).structuredContent?.data).toHaveProperty("mode", "manual");
@@ -302,6 +337,7 @@ test("accepts a valid empty catalog without reporting a refresh failure", async 
 });
 
 test("logs only the distinct operational reasons for malformed catalogs and revision mismatches", async () => {
+  setSystemTime(new Date()); // Compare complete envelopes with identical catalog timestamps.
   const { calls, handle, state } = fixture();
   const warn = spyOn(logger, "warn").mockImplementation(() => {});
   const info = spyOn(logger, "info").mockImplementation(() => {});
