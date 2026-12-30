@@ -36,7 +36,7 @@ export type Destination = {
 };
 
 const conflicts = new Map([
-  ["already-created", "This preview was already used to create a destination. Nothing was changed now. Read the source's destinations."],
+  ["already-created", "This preview was already used, and the destination may exist. Nothing was changed now. Read the source's destinations before making a new preview."],
   ["destination-changed", "The destination is not as it was in the preview, or this change was already applied. Nothing was changed now. Read the destination, then make a new preview if the change is still needed."],
   ["test-mode-on", "Test mode is on, and changing the platform settings would end the test. Nothing was changed. The user can turn test mode off in the Hardal dashboard first."],
   ["credential-missing", "The destination has no access token yet, so it cannot send. Nothing was changed. The user can enter the token in the Hardal dashboard."],
