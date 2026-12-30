@@ -78,7 +78,8 @@ Most severe first.
 11. A new write path in `ReportRequest`, or a change to Beacon's data that
     doesn't come from `apply_destination_change` with a change token. A change
     token that opens for another user, app or tenant or after 10 minutes, or a
-    change sent without `expectedConfigVersion`.
+    change sent without `expectedConfigVersion` or, for a new destination,
+    without its idempotency key.
     A destination tool that accepts a platform token, a webhook address or a
     secret. A failed change that is sent again, or whose error says to retry
     when Beacon may have saved it.

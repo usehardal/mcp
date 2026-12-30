@@ -6,6 +6,7 @@ export const envSchema = z.object({
 
   OAUTH_ISSUER: z.string().url().default("http://localhost:1919"),
   BEACON_API_URL: z.string().url().default("http://localhost:1919"),
+  BEACON_WEB_URL: z.string().url().default("https://app.hardal.ai"),
   MCP_RESOURCE: z.string().url().default("http://localhost:1922"),
   REPORTS_API_RESOURCE: z.string().url().default("http://localhost:1919/v1"),
   MCP_REPORTS_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(2).default(300),
@@ -68,6 +69,7 @@ export function loadEnv() {
     oauth: {
       issuer: env.OAUTH_ISSUER,
       beaconApiUrl: env.BEACON_API_URL,
+      beaconWebUrl: env.BEACON_WEB_URL,
       mcpResource: env.MCP_RESOURCE,
       reportsApiResource: env.REPORTS_API_RESOURCE,
       authTimeoutMs: env.MCP_BEACON_AUTH_TIMEOUT_MS,

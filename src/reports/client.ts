@@ -27,10 +27,14 @@ type ReadOnlyPost = {
   body: object;
 };
 
-/** The only requests that change data. `destinationId` in the path must be a validated UUID. */
+/**
+ * The only requests that change data. `destinationId` in the path must be a validated UUID. With the
+ * same `idempotencyKey`, Beacon answers with the destination it already created.
+ */
 type DestinationChange = {
   method: "PATCH" | "POST";
-  path: `/destinations/${string}`;
+  path: "/destinations" | `/destinations/${string}`;
+  idempotencyKey?: string;
   body: object;
   scope: typeof DESTINATIONS_MANAGE_SCOPE;
 };
@@ -201,6 +205,7 @@ async function fetchReport<T>(
     headers.set("Content-Type", "application/json");
     init.method = request.method;
     init.body = JSON.stringify(request.body);
+    if (request.scope && request.idempotencyKey) headers.set("Idempotency-Key", request.idempotencyKey);
   }
   const changesData = request.method !== undefined && request.method !== "GET" && request.scope !== undefined;
   return readAnswer<T>(buildUrl(request.path, request.query), init, changesData);

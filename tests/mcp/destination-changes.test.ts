@@ -10,6 +10,7 @@ import { authorizationServerMetadata, sourceId, tenantId } from "./v1-fixtures";
 
 let caller = { userId: "changes-user", clientId: "client-1", scopes: ["reports:read", "destinations:manage"] };
 const otherTenantId = sourceId;
+const shopSourceId = "dddddddd-0000-4000-8000-000000000001";
 mock.module("../../src/oauth/introspection", () => ({
   introspectToken: async () => ({
     active: true, ...caller, tenantIds: [tenantId, otherTenantId], resource: config.oauth.mcpResource, expiresAt: null,
@@ -26,6 +27,8 @@ const configuredKey = config.reports.selectionKey;
 let stored: Stored;
 let platforms: object[];
 let writes: Array<{ method: string; path: string; query: object; body: Record<string, unknown>; bearer: string | null }> = [];
+let listed: object[];
+let created: Map<string, Stored>;
 let answerWrite: (() => Response | Promise<Response>) | undefined;
 
 async function rpc(method: string, params: object = {}) {
@@ -42,18 +45,27 @@ async function rpc(method: string, params: object = {}) {
 
 const call = (name: string, args: object) => rpc("tools/call", { name, arguments: { tenantId, ...args } });
 const preview = (args: object) => call("preview_destination_change", { destinationId, ...args });
+const previewCreate = (args: object = {}) => call("preview_destination_change", {
+  action: "create", sourceId: shopSourceId, platform: "meta", settings: { pixelId: "9876543210" }, ...args,
+});
 const apply = (changeToken: string, args: object = {}) => call("apply_destination_change", { changeToken, ...args });
 const ok = (data: object) => Response.json({ success: true, data });
 const refused = (status: number, code: string) => Response.json({ success: false, error: { code } }, { status });
 
-async function previewed(args: object) {
-  const result = await preview(args);
+async function previewed(args: object, request = preview) {
+  const result = await request(args);
   expect(result.isError).toBeUndefined();
   return { text: result.content[0].text as string, ...result.structuredContent.data };
 }
 
 /** Beacon's version check and the way it saves a change. */
-function save(path: string, body: Record<string, unknown>) {
+function save(path: string, body: Record<string, unknown>, key: string | null) {
+  if (path.endsWith("/destinations")) {
+    const existing = created.get(key!);
+    const destination = existing ?? { ...active, ...body, id: crypto.randomUUID(), status: "paused", statusReason: "credential-missing", configVersion: 1 };
+    created.set(key!, destination);
+    return ok(destination);
+  }
   if (body.expectedConfigVersion !== stored.configVersion) return refused(409, "destination-changed");
   const { expectedConfigVersion: _, ...settings } = body;
   if (path.endsWith("/pause")) Object.assign(settings, { status: "paused", statusReason: "paused-by-customer" });
@@ -67,6 +79,8 @@ beforeEach(() => {
   config.reports.selectionKey = Buffer.alloc(32, 73).toString("base64url");
   stored = structuredClone(active);
   platforms = beacon.platforms;
+  listed = [];
+  created = new Map();
   writes = [];
   answerWrite = undefined;
   spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -76,13 +90,16 @@ beforeEach(() => {
       const scope = new URLSearchParams(String(init?.body)).get("scope")!;
       return Response.json({ access_token: `token for ${scope}`, expires_in: 300, scope });
     }
-    if (!init?.method) return url.pathname.endsWith("/platforms") ? ok({ platforms }) : ok(stored);
+    if (!init?.method) {
+      return url.pathname.endsWith("/platforms") ? ok({ platforms })
+        : url.pathname.endsWith("/destinations") ? ok({ destinations: listed }) : ok(stored);
+    }
     const body = JSON.parse(String(init.body)) as Record<string, unknown>;
     writes.push({
       method: init.method, path: url.pathname, query: Object.fromEntries(url.searchParams), body,
       bearer: new Headers(init.headers).get("authorization"),
     });
-    return answerWrite ? answerWrite() : save(url.pathname, body);
+    return answerWrite ? answerWrite() : save(url.pathname, body, new Headers(init.headers).get("idempotency-key"));
   }) as typeof fetch);
 });
 
@@ -201,7 +218,7 @@ describe("destination changes", () => {
     const { tools } = await rpc("tools/list");
     const inputs = Object.fromEntries(tools.map((tool: { name: string; inputSchema: { properties: object } }) =>
       [tool.name, Object.keys(tool.inputSchema.properties)]));
-    expect(inputs.preview_destination_change).toEqual(["tenantId", "action", "destinationId", "name", "settings", "events"]);
+    expect(inputs.preview_destination_change).toEqual(["tenantId", "action", "destinationId", "sourceId", "platform", "name", "settings", "events"]);
     expect(inputs.apply_destination_change).toEqual(["tenantId", "changeToken"]);
     const result = await preview({ action: "update", settings: { accessToken: "private-token" } });
     expect(result.content[0].text).toStartWith("invalid-arguments: Meta has only these settings: pixelId.");
@@ -338,6 +355,99 @@ describe("destination changes", () => {
   it("offers no change when the server has no sealing key", async () => {
     config.reports.selectionKey = undefined;
     expect((await preview({ action: "pause" })).content[0].text).toStartWith("feature-unavailable: ");
+  });
+
+  it("previews a new destination, creates it once and sends the user to the dashboard for the token", async () => {
+    const shown = await previewed({ events: [{ event: "view_item", enabled: false }] }, previewCreate);
+    expect(writes).toEqual([]);
+    expect(shown.destination).toEqual({ name: "Meta", platform: "meta", sourceId: shopSourceId });
+    expect(shown.text).toStartWith([
+      "Preview for a new Meta destination. Nothing has changed yet.",
+      "- name: Meta",
+      "- settings.pixelId: 9876543210",
+      "- events.page_view: sent as PageView",
+      "- events.view_item: not sent (ViewContent)",
+      "- events.view_item_list: sent as ViewContent",
+      "Warning: It does not send until the user connects the account in the Hardal dashboard.",
+    ].join("\n"));
+
+    const applied = await apply(shown.changeToken);
+    expect(applied.isError).toBeUndefined();
+    expect(applied.content[0].text).toContain("paused (no access token yet)");
+    expect(applied.content[0].text).toContain(`${config.oauth.beaconWebUrl}/destinations`);
+    expect(applied.structuredContent.data).toMatchObject({ action: "create", destination: { name: "Meta", statusReason: "credential-missing" } });
+    expect(writes).toEqual([{
+      method: "POST", path: "/v1/destinations", query: { tenantId, sourceId: shopSourceId }, bearer: "Bearer token for destinations:manage",
+      body: {
+        platform: "meta", name: "Meta", platformConfig: { pixelId: "9876543210" },
+        eventRules: [active.eventRules[0], { ...active.eventRules[1], enabled: false }, active.eventRules[2]],
+      },
+    }]);
+    // Beacon forgets the request when the destination is deleted.
+    created.clear();
+    expect((await apply(shown.changeToken)).content[0].text).toStartWith("change-conflict: This preview was already used");
+    expect(created.size).toBe(0);
+  });
+
+  it("creates one destination when the same preview is applied twice at once", async () => {
+    const { changeToken } = await previewed({}, previewCreate);
+    await Promise.all([apply(changeToken), apply(changeToken)]);
+    expect(created.size).toBe(1);
+  });
+
+  it("does not create again after a create that was not confirmed, but can after one Beacon refused", async () => {
+    const unclear = await previewed({}, previewCreate);
+    answerWrite = () => refused(503, "unavailable");
+    expect((await apply(unclear.changeToken)).content[0].text).toStartWith("change-unconfirmed: ");
+    answerWrite = undefined;
+    expect((await apply(unclear.changeToken)).content[0].text).toStartWith("change-conflict: ");
+    const limited = await previewed({}, previewCreate);
+    answerWrite = () => refused(429, "rate-limited");
+    expect((await apply(limited.changeToken)).content[0].text).toStartWith("quota-exceeded: ");
+    answerWrite = undefined;
+    expect((await apply(limited.changeToken)).isError).toBeUndefined();
+  });
+
+  it("creates nothing when the platform's default events changed after the preview", async () => {
+    const { changeToken } = await previewed({}, previewCreate);
+    platforms = [{ ...beacon.platforms[0]!, defaultEventRules: [] }];
+    expect((await apply(changeToken)).content[0].text).toStartWith("change-expired: ");
+    platforms = [];
+    expect((await apply(changeToken)).content[0].text).toStartWith("change-expired: ");
+    expect(writes).toEqual([]);
+  });
+
+  it("sets up a platform this server has never seen", async () => {
+    platforms = [{ ...beacon.platforms[0]!, platform: "made_up", name: "Made Up Ads", settings: [{ key: "tagId", name: "Tag ID", help: "In your account.", pattern: "^T[0-9]+$", required: true }] }];
+    await apply((await previewed({ platform: "made_up", settings: { tagId: "T2" } }, previewCreate)).changeToken);
+    expect(writes[0]!.body).toMatchObject({ platform: "made_up", name: "Made Up Ads", platformConfig: { tagId: "T2" } });
+  });
+
+  it("warns when the source already has the same destination", async () => {
+    listed = [{ ...active, platformConfig: { pixelId: "9876543210" } }];
+    expect((await previewed({}, previewCreate)).warnings).toContainEqual(expect.stringContaining("sends every event twice"));
+    listed = [active];
+    expect((await previewed({}, previewCreate)).warnings).not.toContainEqual(expect.stringContaining("sends every event twice"));
+  });
+
+  it.each([
+    [{ sourceId: undefined }, "takes sourceId and platform"],
+    [{ destinationId }, "no destinationId"],
+    [{ settings: undefined }, "Ask the user for these settings. pixelId (Pixel ID): The number shown"],
+    [{ settings: { pixelId: "abc" } }, "Pixel ID is not in the right format."],
+    [{ settings: { pixelId: "9876543210", accessToken: "private-token" } }, "Meta has only these settings"],
+    [{ platform: "closed" }, "Platforms that can be connected now: meta, webhook."],
+    [{ platform: "webhook", settings: { url: "https://shop.example" } }, "can be created only in the Hardal dashboard"],
+  ])("refuses to create with %j", async (args, message) => {
+    const result = await previewCreate(args);
+    expect(result.content[0].text).toStartWith("invalid-arguments: ");
+    expect(result.content[0].text).toContain(message);
+    expect(JSON.stringify(result)).not.toContain("private-token");
+  });
+
+  it("refuses a source or platform for a change to an existing destination", async () => {
+    expect((await preview({ action: "pause", platform: "meta" })).content[0].text).toContain("takes a destinationId");
+    expect((await call("preview_destination_change", { action: "pause" })).content[0].text).toContain("takes a destinationId");
   });
 
   it("measures the action and platform, and nothing about the settings", async () => {
