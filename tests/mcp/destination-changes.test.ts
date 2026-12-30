@@ -298,6 +298,8 @@ describe("destination changes", () => {
   it.each([
     [() => refused(503, "unavailable")],
     [() => new Response("<html>")],
+    // Beacon answers this when the app was disconnected while it saved the change.
+    [() => refused(401, "credential-revoked")],
     [() => Promise.reject(new Error("private network detail"))],
   ])("does not say to try again when a change is not confirmed %#", async (respond) => {
     const { changeToken } = await previewed({ action: "pause" });

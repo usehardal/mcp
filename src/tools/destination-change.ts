@@ -3,7 +3,8 @@ import { ToolFailure } from "./output/errors";
 
 const maxNameLength = 120;
 const maxEventRules = 100;
-const maxTextLength = 500;
+const maxEventNameLength = 200;
+const maxSettingLength = 2000;
 
 export type EventRule = { event: string; platformEvent: string; enabled: boolean };
 
@@ -43,19 +44,19 @@ export function changeConflict(code: unknown): ToolFailure | undefined {
   return message ? new ToolFailure("change-conflict", message) : undefined;
 }
 
-const text = z.string().trim().min(1).max(maxTextLength);
+const eventName = z.string().trim().min(1).max(maxEventNameLength);
 
 /** What the user wants to change. Events and settings that are not named stay as they are. */
 export const settingsInput = {
   name: z.string().trim().min(1).max(maxNameLength).optional().describe("New name of the destination."),
   settings: z
-    .record(z.string().max(maxTextLength), z.string().trim().max(maxTextLength))
+    .record(z.string().max(maxEventNameLength), z.string().trim().max(maxSettingLength))
     .optional()
     .describe("Platform settings to change, by the key that get_destinations mode platforms returns, such as a pixel ID. Never an access token or secret."),
   events: z
     .array(z.strictObject({
-      event: text.describe("Hardal event name, such as page_view."),
-      platformEvent: text.optional().describe("Platform event it is sent as, from get_destinations mode platforms. Required for an event the destination has no rule for."),
+      event: eventName.describe("Hardal event name, such as page_view."),
+      platformEvent: eventName.optional().describe("Platform event it is sent as, from get_destinations mode platforms. Required for an event the destination has no rule for."),
       enabled: z.boolean().optional().describe("false stops sending the event. true sends it."),
     }))
     .min(1)

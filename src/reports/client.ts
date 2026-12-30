@@ -159,24 +159,31 @@ async function readEnvelope<T>(
   }
 }
 
-function changeFailure(error: unknown): unknown {
-  return error instanceof ToolFailure && unconfirmedCodes.has(error.code)
+function changeFailure(error: unknown, status: number | undefined): unknown {
+  // Beacon also checks the connection after it saved, so a 401 doesn't tell whether it did.
+  return status === 401 || (error instanceof ToolFailure && unconfirmedCodes.has(error.code))
     ? new ToolFailure("change-unconfirmed", "Hardal did not confirm the change, so it may or may not be saved. Do not send it again. Read the destination with get_destinations and tell the user what it shows.")
     : error;
 }
 
-async function readAnswer<T>(url: URL, init: RequestInit): Promise<ReportsApiResult<T>> {
+async function readAnswer<T>(url: URL, init: RequestInit, changesData: boolean): Promise<ReportsApiResult<T>> {
   const signal = toolCallContext()?.signal;
-  const response = await fetch(url, init).catch(() => {
-    throw unreachable(signal);
-  });
+  let status: number | undefined;
+  try {
+    const response = await fetch(url, init).catch(() => {
+      throw unreachable(signal);
+    });
+    status = response.status;
 
-  const body = await readEnvelope<T>(response, signal);
-  if (!response.ok || body?.success !== true || body.data === undefined) {
-    throw upstreamFailure(response, body?.error?.code);
+    const body = await readEnvelope<T>(response, signal);
+    if (!response.ok || body?.success !== true || body.data === undefined) {
+      throw upstreamFailure(response, body?.error?.code);
+    }
+
+    return { data: body.data, meta: body.meta };
+  } catch (error) {
+    throw changesData ? changeFailure(error, status) : error;
   }
-
-  return { data: body.data, meta: body.meta };
 }
 
 async function fetchReport<T>(
@@ -195,8 +202,8 @@ async function fetchReport<T>(
     init.method = request.method;
     init.body = JSON.stringify(request.body);
   }
-  const answer = readAnswer<T>(buildUrl(request.path, request.query), init);
-  return request.method && request.scope ? answer.catch((error: unknown) => { throw changeFailure(error); }) : answer;
+  const changesData = Boolean(request.method && request.scope);
+  return readAnswer<T>(buildUrl(request.path, request.query), init, changesData);
 }
 
 export async function reportsApiRequest<T>(
