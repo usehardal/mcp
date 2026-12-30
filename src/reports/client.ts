@@ -202,7 +202,7 @@ async function fetchReport<T>(
     init.method = request.method;
     init.body = JSON.stringify(request.body);
   }
-  const changesData = Boolean(request.method && request.scope);
+  const changesData = request.method !== undefined && request.method !== "GET" && request.scope !== undefined;
   return readAnswer<T>(buildUrl(request.path, request.query), init, changesData);
 }
 
