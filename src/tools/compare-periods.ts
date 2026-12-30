@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { reportsApiRequests } from "../reports/client";
 import { buildReportQuery, filtersLine } from "./shared";
 import {
-  calendarDays, rejectUnsupported, resolveCalendar,
+  calendarDays, parseArgument, rejectUnsupported, resolveCalendar,
   shiftDays, validateRange, type CalendarRange,
 } from "./report-arguments";
 import {
@@ -47,7 +47,7 @@ export function registerComparePeriodsTool(server: McpServer) {
     "compare_periods",
     {
       title: "Compare two Hardal periods",
-      description: "Compare Overview or Acquisition by calendar period and calculate absolute and relative changes.",
+      description: "Compare Overview or Acquisition by calendar period and calculate absolute and relative changes. Each period can contain at most 90 days.",
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       inputSchema: compareInput,
       outputSchema: reportOutput,
@@ -72,8 +72,8 @@ export function registerComparePeriodsTool(server: McpServer) {
 
       const allowedFilters = report === "acquisition" ? Object.keys(acquisitionFilterFields) : Object.keys(overviewFilterFields);
       rejectUnsupported(filters, allowedFilters, `${report} period comparison`);
-      const acquisition = report === "acquisition" ? acquisitionFilters.parse(filters ?? {}) : undefined;
-      const overview = acquisition ? undefined : overviewFilters.parse(filters ?? {});
+      const acquisition = report === "acquisition" ? parseArgument("filters", acquisitionFilters, filters ?? {}) : undefined;
+      const overview = acquisition ? undefined : parseArgument("filters", overviewFilters, filters ?? {});
       const forwarded = acquisition ? acquisitionQuery(acquisition) : overview;
       const channelGrouping = acquisition
         ? { breakdownMode: "channels", groupBy: "channel", columns: defaultChannelColumns.join(",") }

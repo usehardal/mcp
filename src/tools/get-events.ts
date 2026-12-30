@@ -22,7 +22,7 @@ export function registerGetEventsTool(server: McpServer) {
     "get_events",
     {
       title: "Hardal event counts",
-      description: "Aggregate event metrics and timeline, or event options for acquisition, commerce or funnels.",
+      description: "Aggregate event metrics and timeline, or event options for acquisition, commerce or funnels. A period can contain at most 90 days. There are no channel, country or device filters.",
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       inputSchema: eventInput,
       outputSchema: reportOutput,

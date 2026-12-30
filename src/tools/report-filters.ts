@@ -54,7 +54,8 @@ export const combinedFilters = z.strictObject({
   ...overviewFilterFields,
   ...aiFilterFields,
   ...acquisitionFilterFields,
-  filter: filterSelection.optional(),
+  filter: filterSelection.optional()
+    .describe("One field and value. Acquisition accepts source, medium, campaign or channel. Commerce items accepts item_name, item_id, brand, category or coupon."),
 });
 export const sortDirection = z.enum(["asc", "desc"]);
 export const acquisitionSortFields = z.enum([

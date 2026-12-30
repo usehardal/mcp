@@ -1,11 +1,11 @@
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import { reportsApiRequest, type ReportsQuery } from "../reports/client";
 import { openItemSelection, requireReportSettingsVersion, sealItemSelection } from "../reports/item-selection";
-import { calendarKeys, calendarQuery, pickFields, rejectUnsupported } from "./report-arguments";
+import { calendarKeys, calendarQuery, parseArgument, pickFields, rejectUnsupported, unknownDimension } from "./report-arguments";
 import { commerceFilters, commerceGroupFields, commerceSortFields, distributionQuery } from "./report-filters";
 import { pagination, reportRows, type ReportRow } from "./report-result";
 import { reportResult } from "./output/result";
-import type { BreakdownInput } from "./get-breakdown-input";
+import { commerceDimensions, type BreakdownInput } from "./get-breakdown-input";
 
 const commerceRowFields = ["item_name", "sku", "item_id", "brand", "category", "price", "quantity", "coupon", "discount", "orders", "items", "revenue", "view_item_count", "add_to_cart_count", "itemCount"];
 const attributionFields = ["source", "medium", "campaign", "view_item_count", "add_to_cart_count", "orders", "items", "revenue"];
@@ -46,8 +46,8 @@ export async function commerceBreakdown(
 ) {
   const { limit = 20, offset = 0, sortDirection, selectionId } = input;
   const { query, filters, scope } = calendarQuery(input);
-  const columns = input.columns?.map((column) => commerceSortFields.parse(column));
-  const sortBy = input.sortBy === undefined ? undefined : commerceSortFields.parse(input.sortBy);
+  const columns = input.columns?.map((column) => parseArgument("columns", commerceSortFields, column));
+  const sortBy = input.sortBy === undefined ? undefined : parseArgument("sortBy", commerceSortFields, input.sortBy);
   if (columns && sortBy && !columns.includes(sortBy)) {
     throw new Error("invalid-arguments: Include the Commerce sort column in columns.");
   }
@@ -56,8 +56,9 @@ export async function commerceBreakdown(
   const sortKeys = ["columns", "sortBy", "sortDirection"];
   if (dimension === "items") {
     rejectUnsupported(input, [...baseKeys, ...sortKeys, "filters", "groupBy"], "Commerce items");
-    const selectionFilter = commerceFilters.parse(input.filters ?? {});
-    const groupBy = input.groupBy === undefined ? undefined : commerceGroupFields.parse(input.groupBy);
+    rejectUnsupported(input.filters, Object.keys(commerceFilters.shape), "Commerce items filters");
+    const selectionFilter = parseArgument("filters", commerceFilters, input.filters ?? {});
+    const groupBy = input.groupBy === undefined ? undefined : parseArgument("groupBy", commerceGroupFields, input.groupBy);
     const { data, meta } = await reportsApiRequest<ReportRow>(authInfo, "/reports/commerce/items", {
       ...query, ...distributionQuery(selectionFilter), ...sorting,
       columns: columns?.join(","), groupBy, limit, offset,
@@ -71,7 +72,7 @@ export async function commerceBreakdown(
   }
 
   const groupItems = dimension === "group_items";
-  if (!groupItems && dimension !== "attribution") throw new Error("invalid-arguments: Unknown Commerce breakdown dimension.");
+  if (!groupItems && dimension !== "attribution") throw unknownDimension("Commerce breakdown", commerceDimensions);
   rejectUnsupported(input, [...baseKeys, "selectionId", ...(groupItems ? sortKeys : [])], `Commerce ${dimension}`);
   if (!selectionId) throw new Error("invalid-arguments: Select a Commerce item first.");
   const item = openItemSelection(authInfo, query, selectionId);

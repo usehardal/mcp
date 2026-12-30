@@ -11,7 +11,7 @@ export const acquisitionDimensions = ["channels", "campaigns", "source", "medium
 export const overviewDimensions = ["channels", "sources", "countries", "cities", "devices", "browsers", "operating_systems", "pages"] as const;
 export const pagesDimensions = ["top", "attribution", "entry", "exit", "flow"] as const;
 export const aiGraphDimensions = ["agentName", "agentPlatform", "agentCategory", "pagePath"] as const;
-const commerceDimensions = ["items", "group_items", "attribution"] as const;
+export const commerceDimensions = ["items", "group_items", "attribution"] as const;
 
 const columns = z.union([
   acquisitionSortFields.exclude(["event_metric"]),
