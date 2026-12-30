@@ -4,7 +4,8 @@ The one review definition for this repo. Codex follows it on every PR, and
 any agent asked to review a change here uses it.
 
 This public repo is the remote MCP server. Its tools read Beacon's Reports
-API with a token exchanged for each user.
+API with a token exchanged for each user. Only `apply_destination_change`
+changes data.
 
 ## How to review
 
@@ -27,6 +28,8 @@ API with a token exchanged for each user.
   or put in an error.
 - An MCP request served without a valid token for `MCP_RESOURCE`.
 - A report scoped beyond the tenants the user approved.
+- A destination changed without a preview, or for a connection without
+  `destinations:manage`.
 
 **P1, fix before merge:**
 

@@ -3,6 +3,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { usageAnalytics, type UsageAnalytics } from "../analytics/usage-analytics";
 import { DESTINATIONS_MANAGE_SCOPE } from "../oauth/constants";
 import { ToolFailure, errorResult, maxErrorMessageLength } from "../tools/output/errors";
+import { registerApplyDestinationChangeTool } from "../tools/apply-destination-change";
 import { registerComparePeriodsTool } from "../tools/compare-periods";
 import { registerGetBreakdownTool } from "../tools/get-breakdown";
 import { registerGetContextTool } from "../tools/get-context";
@@ -11,6 +12,7 @@ import { registerGetEventsTool } from "../tools/get-events";
 import { registerGetFunnelsTool } from "../tools/get-funnels";
 import { registerGetOverviewTool } from "../tools/get-overview";
 import { registerGetSetupGuidanceTool } from "../tools/get-setup-guidance";
+import { registerPreviewDestinationChangeTool } from "../tools/preview-destination-change";
 import { registerSearchDocsTool } from "../tools/search-docs";
 import { answerPolicy } from "./answer-policy";
 
@@ -39,6 +41,10 @@ export function createMcpServer(analytics: UsageAnalytics = usageAnalytics, scop
   registerGetFunnelsTool(server);
   registerSearchDocsTool(server);
   registerGetSetupGuidanceTool(server);
-  if (scopes.includes(DESTINATIONS_MANAGE_SCOPE)) registerGetDestinationsTool(server);
+  if (scopes.includes(DESTINATIONS_MANAGE_SCOPE)) {
+    registerGetDestinationsTool(server);
+    registerPreviewDestinationChangeTool(server);
+    registerApplyDestinationChangeTool(server);
+  }
   return server;
 }

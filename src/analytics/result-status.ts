@@ -3,6 +3,8 @@ import { SCHEMA_VERSION } from "../tools/output/errors";
 type Result = {
   mcp_result_status: "rows" | "empty" | "not_applicable" | "unknown";
   mcp_returned_rows?: number;
+  mcp_destination_action?: string;
+  mcp_destination_platform?: string;
 };
 
 type Fields = Record<string, unknown>;
@@ -241,6 +243,12 @@ function classify(tool: unknown, envelope: Fields | undefined, args: Fields | un
     case "get_destinations":
       if (Array.isArray(data.platforms) || record(data.destination)) return result("not_applicable");
       return pageResult(countRows(data.destinations), 0);
+    case "preview_destination_change":
+    case "apply_destination_change": {
+      const platform = record(data.destination)?.platform;
+      if (typeof data.action !== "string" || typeof platform !== "string") return unknownResult;
+      return { ...result("not_applicable"), mcp_destination_action: data.action, mcp_destination_platform: platform };
+    }
     case "compare_periods":
       return result(totals(data.metrics, ["current", "previous"]));
     case "get_funnels":
