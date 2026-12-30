@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { reportsApiRequest, reportsApiRequests } from "../reports/client";
-import { calendarKeys, calendarQuery, pickFields, rejectUnsupported, scopeKeys } from "./report-arguments";
+import { calendarKeys, calendarQuery, ignoreArguments, pickFields, rejectUnsupported, scopeKeys } from "./report-arguments";
 import { extendPagination, pageRows, reportRows, type ReportRow } from "./report-result";
 import { catalogScope, type Pagination } from "./output/context";
 import { ToolFailure } from "./output/errors";
@@ -13,7 +13,7 @@ export function registerGetFunnelsTool(server: McpServer) {
     "get_funnels",
     {
       title: "Hardal funnels",
-      description: "List saved funnels, get funnel metadata, summarize or break down a saved funnel, or preview a definition without saving it. A period can contain at most 90 days.",
+      description: "List saved funnels, get funnel metadata, summarize or break down a saved funnel, or preview a definition without saving it. The list takes no dates. A saved funnel uses its own source, so omit sourceId. A period can contain at most 90 days.",
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       inputSchema: funnelsInput,
       outputSchema: reportOutput,
@@ -22,7 +22,8 @@ export function registerGetFunnelsTool(server: McpServer) {
       const mode = requestedMode ?? (funnelId ? "saved" : "list");
       const { tenantId, sourceId, limit, offset, breakdown, definition } = input;
       if (mode === "list") {
-        rejectUnsupported(input, [...scopeKeys, "limit", "offset"], "the funnel catalog");
+        const { kept, ignored } = ignoreArguments(input, ["period", "timeframe", "startDate", "endDate", "timezone"]);
+        rejectUnsupported(kept, [...scopeKeys, "limit", "offset"], "the funnel catalog");
         if (funnelId) throw new Error("invalid-arguments: Use metadata or saved mode with funnelId.");
         const { data } = await reportsApiRequest<ReportRow>(extra.authInfo, "/funnels", {
           tenantId, ...(sourceId ? { sourceId } : {}),
@@ -32,10 +33,10 @@ export function registerGetFunnelsTool(server: McpServer) {
           const report = pageRows(items, limit, offset, data.total === items.length);
           return toolResult("Saved funnels for the authorized tenant.", {
             funnels: { items: report.rows, pagination: report.pagination },
-          }, catalogScope(input), { pagination: report.pagination });
+          }, catalogScope({ tenantId, sourceId }), { pagination: report.pagination, ignoredArguments: ignored });
         }
-        return toolResult("Saved funnels for the authorized tenant.", { funnels: data }, catalogScope(input), {
-          returnedRows: Array.isArray(data.items) ? data.items.length : 0,
+        return toolResult("Saved funnels for the authorized tenant.", { funnels: data }, catalogScope({ tenantId, sourceId }), {
+          returnedRows: Array.isArray(data.items) ? data.items.length : 0, ignoredArguments: ignored,
         });
       }
 
@@ -64,21 +65,25 @@ export function registerGetFunnelsTool(server: McpServer) {
         return reportResult(data, { scope: catalogScope({ tenantId }), fields: { mode, funnelId } });
       }
 
-      if (sourceId) {
-        throw new ToolFailure(
-          "invalid-arguments",
-          "A funnel summary always uses the source saved with the funnel. Remove sourceId and request the funnel again.",
-        );
-      }
       rejectUnsupported(input, [...calendarKeys, "breakdown"], "saved funnel analysis");
-      const { query, filters, scope } = calendarQuery(input);
+      const { query, filters, scope } = calendarQuery({ ...input, sourceId: undefined });
+      if (breakdown && (breakdown.sortBy === "stepCount") !== (breakdown.sortStep !== undefined)) {
+        throw new Error("invalid-arguments: Provide sortStep only when sorting by stepCount.");
+      }
+      if (sourceId) {
+        const { data: saved } = await reportsApiRequest<ReportRow>(extra.authInfo, path, { tenantId });
+        if (typeof saved.sourceId !== "string" || saved.sourceId.toLowerCase() !== sourceId.toLowerCase()) {
+          const source = typeof saved.sourceId === "string" ? `uses source ${saved.sourceId}` : "covers all sources";
+          throw new ToolFailure(
+            "invalid-arguments",
+            `This saved funnel ${source}. Remove sourceId to use it, or preview the same steps with your sourceId.`,
+          );
+        }
+      }
       const summaryPath = `${path}/summary`;
       let data: ReportRow;
       let page: Pagination | undefined;
       if (breakdown) {
-        if ((breakdown.sortBy === "stepCount") !== (breakdown.sortStep !== undefined)) {
-          throw new Error("invalid-arguments: Provide sortStep only when sorting by stepCount.");
-        }
         const [summary, detail] = await reportsApiRequests<ReportRow>(extra.authInfo, [
           { path: summaryPath, query },
           {

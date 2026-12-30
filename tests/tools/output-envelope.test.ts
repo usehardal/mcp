@@ -200,6 +200,122 @@ describe("tool result envelope", () => {
     }
   });
 
+  const FUNNEL = "33333333-3333-4333-8333-333333333333";
+  const SOURCE = "22222222-2222-4222-8222-222222222222";
+  const OTHER_SOURCE = "44444444-4444-4444-8444-444444444444";
+  const range = { startDate: "2026-04-01", endDate: "2026-04-07" };
+  const previous = { startDate: "2026-03-25", endDate: "2026-03-31" };
+
+  it.each<[string, string, object, object, string[] | undefined]>([
+    ["sources in Acquisition", "get_breakdown", { report: "acquisition", dimension: "sources", period },
+      { report: "acquisition", dimension: "source", period }, undefined],
+    ["a target on the events overview", "get_events", { mode: "overview", target: "commerce", period }, { period }, ["target"]],
+    ["dates on the funnel list", "get_funnels", { mode: "list", timeframe: "custom", ...range, timezone: "Europe/Istanbul" },
+      { mode: "list" }, ["timeframe", "startDate", "endDate", "timezone"]],
+    ["dates on funnel event options", "get_events", { mode: "options", target: "funnel", ...range },
+      { mode: "options", target: "funnel" }, ["startDate", "endDate"]],
+    ["a custom timeframe next to period", "get_breakdown", { report: "acquisition", dimension: "channels", timeframe: "custom", period },
+      { report: "acquisition", dimension: "channels", period }, undefined],
+    ["the same dates in both forms", "get_overview", { period, timeframe: "custom", ...range }, { period }, undefined],
+    ["current dates with a comparison mode", "compare_periods",
+      { currentStart: range.startDate, currentEnd: range.endDate, comparison: { mode: "previous_period" } },
+      { period, comparison: { mode: "previous_period" } }, undefined],
+    ["the same comparison in both forms", "compare_periods", {
+      period, comparison: previous, currentStart: range.startDate, currentEnd: range.endDate,
+      previousStart: previous.startDate, previousEnd: previous.endDate,
+    }, { period, comparison: previous }, undefined],
+  ])("accepts %s", async (_name, tool, args, plain, ignoredArguments) => {
+    const { server, client } = await connect();
+    const requests = () => [...single.mock.calls, ...many.mock.calls].map(([, ...sent]) => sent);
+    try {
+      const expected = await client.callTool({ name: tool, arguments: { tenantId, ...plain } }) as ToolResult;
+      const expectedRequests = requests();
+      single.mockClear();
+      many.mockClear();
+      const result = await client.callTool({ name: tool, arguments: { tenantId, ...args } }) as ToolResult;
+      expect(expected.isError).toBeUndefined();
+      expect(result.isError).toBeUndefined();
+      expect(requests()).toEqual(expectedRequests);
+      expect(result.structuredContent!.context.ignoredArguments).toEqual(ignoredArguments);
+      expect(result.structuredContent!.data).toEqual(expected.structuredContent!.data);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
+  it.each<[string, string, object, string]>([
+    ["period and dates", "get_overview", { period, startDate: "2026-04-02", endDate: "2026-04-07" },
+      "invalid-arguments: period and the timeframe or date fields describe different dates. Use only period."],
+    ["period and a preset timeframe", "get_overview", { period, timeframe: "last7days" },
+      "invalid-arguments: period and the timeframe or date fields describe different dates. Use only period."],
+    ["current dates", "compare_periods",
+      { period, comparison: previous, currentStart: "2026-04-02", currentEnd: "2026-04-07" },
+      "invalid-arguments: period and currentStart/currentEnd describe different dates. Use only period and comparison."],
+    ["previous dates", "compare_periods",
+      { period, comparison: previous, previousStart: "2026-03-24", previousEnd: "2026-03-31" },
+      "invalid-arguments: comparison and previousStart/previousEnd describe different dates. Use only period and comparison."],
+    ["half a comparison", "compare_periods", { period, comparison: previous, currentStart: "2026-04-01" },
+      "invalid-date-range: Supply both currentStart and currentEnd."],
+  ])("rejects conflicting %s", async (_name, tool, args, message) => {
+    const { server, client } = await connect();
+    try {
+      const result = await client.callTool({ name: tool, arguments: { tenantId, ...args } }) as ToolResult;
+      expect(result.content[0]!.text).toBe(message);
+      expect(single).not.toHaveBeenCalled();
+      expect(many).not.toHaveBeenCalled();
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
+  it.each<[string, object, string]>([
+    ["overview", { report: "overview" }, "channels, sources, countries, cities, devices, browsers, operating_systems, pages"],
+    ["acquisition", { report: "acquisition" }, "channels, campaigns, source, medium"],
+    ["pages", { report: "pages" }, "top, attribution, entry, exit, flow"],
+    ["commerce", { report: "commerce" }, "items, group_items, attribution"],
+    ["AI Visibility", { report: "ai_visibility" }, "agentName, agentPlatform, agentCategory, pagePath, pageAgent"],
+  ])("lists the dimensions when %s has none", async (_name, args, supported) => {
+    const { server, client } = await connect();
+    try {
+      const result = await client.callTool({ name: "get_breakdown", arguments: { tenantId, period, ...args } }) as ToolResult;
+      expect(result.content[0]!.text).toBe(`invalid-arguments: Select a breakdown dimension. Supported: ${supported}.`);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
+  it.each<[string, string | null, string, string | undefined]>([
+    ["runs a saved funnel for its own source", SOURCE, SOURCE, undefined],
+    ["rejects another source for a saved funnel", SOURCE, OTHER_SOURCE,
+      `invalid-arguments: This saved funnel uses source ${SOURCE}. Remove sourceId to use it, or preview the same steps with your sourceId.`],
+    ["rejects one source for a funnel that covers all sources", null, SOURCE,
+      "invalid-arguments: This saved funnel covers all sources. Remove sourceId to use it, or preview the same steps with your sourceId."],
+  ])("%s", async (_name, saved, requested, message) => {
+    single.mockImplementation((async (_auth: unknown, path: string) => (
+      path === `/funnels/${FUNNEL}` ? { data: { funnelId: FUNNEL, sourceId: saved } } : { data: { steps: [] } }
+    )) as typeof reportsClient.reportsApiRequest);
+    const { server, client } = await connect();
+    try {
+      const result = await client.callTool({ name: "get_funnels", arguments: { tenantId, mode: "saved", funnelId: FUNNEL, sourceId: requested, period } }) as ToolResult;
+      if (message) {
+        expect(result.content[0]!.text).toBe(message);
+        expect(single).toHaveBeenCalledTimes(1);
+        return;
+      }
+      expect(result.isError).toBeUndefined();
+      const [, path, query] = single.mock.calls[1]!;
+      expect(path).toBe(`/funnels/${FUNNEL}/summary`);
+      expect(query?.sourceId).toBeUndefined();
+      expect(result.structuredContent!.context.source).toEqual({ mode: "saved_funnel", sourceId: null });
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
   it("names the rejected argument in fields", async () => {
     const { server, client } = await connect();
     try {

@@ -2,7 +2,9 @@ import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { reportsApiRequest, type ReportsQuery } from "../reports/client";
 import { commerceBreakdown } from "./commerce-breakdown";
-import { acquisitionDimensions, aiGraphDimensions, breakdownInput, pagesDimensions, type BreakdownInput } from "./get-breakdown-input";
+import {
+  acquisitionDimensions, aiGraphDimensions, breakdownInput, commerceDimensions, overviewDimensions, pagesDimensions, type BreakdownInput,
+} from "./get-breakdown-input";
 import {
   calendarKeys, calendarQuery, parseArgument, pickFields, rejectUnsupported, unknownDimension, validatePointBudget,
 } from "./report-arguments";
@@ -17,6 +19,13 @@ import { reportOutput } from "./output/tool-outputs";
 
 const pagedKeys = [...calendarKeys, "limit", "offset"];
 const aiFilterDimensions = ["agentType", ...aiGraphDimensions];
+const reportDimensions: Record<NonNullable<BreakdownInput["report"]>, readonly string[]> = {
+  overview: overviewDimensions,
+  acquisition: acquisitionDimensions,
+  pages: pagesDimensions,
+  commerce: commerceDimensions,
+  ai_visibility: [...aiGraphDimensions, "pageAgent"],
+};
 const acquisitionSubgroupFields = acquisitionDistributionFields.exclude(["channel"]).options;
 export const defaultChannelColumns = [
   "channel", "sessions", "conversions", "conversion_rate", "bounce_rate", "revenue", "revenue_per_conversion",
@@ -278,8 +287,12 @@ export function registerGetBreakdownTool(server: McpServer) {
         if (explicitReport) throw new Error("unsupported-filter: Use target for discovery options.");
         return options(input, extra.authInfo);
       }
-      const { dimension } = input;
-      if (!dimension) throw new Error("invalid-arguments: Select a breakdown dimension.");
+      // Overview calls this dimension "sources", so clients also send it for Acquisition.
+      const dimension = explicitReport === "acquisition" && input.dimension === "sources" ? "source" : input.dimension;
+      if (!dimension) {
+        const supported = explicitReport ? ` Supported: ${reportDimensions[explicitReport].join(", ")}.` : "";
+        throw new Error(`invalid-arguments: Select a breakdown dimension.${supported}`);
+      }
       const report = explicitReport ?? (dimension === "acquisition" || dimension === "pages" || dimension === "events" ? dimension : undefined);
       if (!report) throw new Error("invalid-arguments: Select the report for this dimension.");
       const fields = { ...input, dimension: undefined };

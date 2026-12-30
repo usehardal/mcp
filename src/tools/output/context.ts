@@ -32,6 +32,7 @@ export type ContextOptions = {
   currency?: unknown;
   pagination?: Pagination | null;
   returnedRows?: number;
+  ignoredArguments?: string[];
 };
 
 type Measured = { missingValues: MissingValue[]; redactedLabels: number };
@@ -116,6 +117,7 @@ export function reportContext(scope: ReportScope, options: ContextOptions, measu
     completeness: completeness(options.pagination, options.returnedRows),
     missingValues: measured.missingValues,
     redactedLabels: measured.redactedLabels,
+    ...(options.ignoredArguments?.length ? { ignoredArguments: options.ignoredArguments } : {}),
   };
 }
 
@@ -143,6 +145,7 @@ export const reportContextSchema = z.object({
   }),
   missingValues: z.array(z.object({ path: z.string(), reason: z.enum(["upstream_null", "zero_denominator"]), count: z.number() })),
   redactedLabels: z.number(),
+  ignoredArguments: z.array(z.string()).optional(),
 });
 
 export const catalogContextSchema = z.object({ generatedAt: z.string(), timeBasis: z.literal("catalog") });
