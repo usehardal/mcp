@@ -164,4 +164,50 @@ describe("tool result envelope", () => {
       await server.close();
     }
   });
+
+  const period = { startDate: "2026-04-01", endDate: "2026-04-07" };
+  it.each<[string, string, object, string, string]>([
+    ["Acquisition country filter", "get_breakdown", { report: "acquisition", dimension: "channels", period, filters: { country: "secret-value" } },
+      "unsupported-filter", "country is unsupported for Acquisition filters. Supported: attributionModel, attributionWindowDays, trafficScope, conversionEventNames, eventMetricNames, aiFocus, filter."],
+    ["Acquisition item filter", "get_breakdown", { report: "acquisition", dimension: "channels", period, filters: { filter: { field: "brand", value: "secret-value" } } },
+      "invalid-arguments", 'filters.filter.field: Invalid option: expected one of "source"|"medium"|"campaign"|"channel"'],
+    ["Acquisition dimension", "get_breakdown", { report: "acquisition", dimension: "countries", period },
+      "invalid-arguments", "Unknown Acquisition breakdown dimension. Supported: channels, campaigns, source, medium."],
+    ["Commerce items sort", "get_breakdown", { report: "commerce", dimension: "items", period, sortBy: "sessions" },
+      "invalid-arguments", 'sortBy: Invalid option: expected one of "item_name"|"item_id"|"brand"|"category"|"price"|"quantity"|"coupon"|"discount"|"view_item_count"|"add_to_cart_count"|"orders"|"items"|"revenue"'],
+    ["Commerce items country filter", "get_breakdown", { report: "commerce", dimension: "items", period, filters: { country: "secret-value" } },
+      "unsupported-filter", "country is unsupported for Commerce items filters. Supported: filter."],
+    ["Commerce dimension", "get_breakdown", { report: "commerce", dimension: "campaigns", period },
+      "invalid-arguments", "Unknown Commerce breakdown dimension. Supported: items, group_items, attribution."],
+    ["Entry pages channel filter", "get_breakdown", { report: "pages", dimension: "entry", period, filters: { channel: "secret-value" } },
+      "unsupported-filter", "channel is unsupported for pages/entry. It takes no filters."],
+    ["Commerce overview country filter", "get_overview", { report: "commerce", period, filters: { country: "secret-value" } },
+      "unsupported-filter", "filters is unsupported for commerce. Supported: tenantId, sourceId, period, timeframe, startDate, endDate, timezone, interval."],
+    ["Long period", "get_overview", { period: { startDate: "2026-01-01", endDate: "2026-06-30" } },
+      "range-too-large", "A report period can contain at most 90 calendar days. Use a separate call for each part of a longer period. Do not add up unique visitors across calls."],
+  ])("explains a rejected %s and what is supported", async (_name, tool, args, code, message) => {
+    const { server, client } = await connect();
+    try {
+      const result = await client.callTool({ name: tool, arguments: { tenantId, ...args } }) as ToolResult;
+      expect(result.isError).toBe(true);
+      expect(result.content[0]!.text).toBe(`${code}: ${message}`);
+      expect(JSON.parse(result.content[1]!.text!).error).toMatchObject({ code, message });
+      expect(JSON.stringify(result)).not.toContain("secret-value");
+      expect(single).not.toHaveBeenCalled();
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
+  it("names the rejected argument in fields", async () => {
+    const { server, client } = await connect();
+    try {
+      const result = await client.callTool({ name: "get_breakdown", arguments: { tenantId, report: "commerce", dimension: "items", sortBy: "sessions" } }) as ToolResult;
+      expect(JSON.parse(result.content[1]!.text!).error.fields).toEqual(["sortBy"]);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
 });

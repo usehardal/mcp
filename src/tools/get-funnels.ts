@@ -13,7 +13,7 @@ export function registerGetFunnelsTool(server: McpServer) {
     "get_funnels",
     {
       title: "Hardal funnels",
-      description: "List saved funnels, get funnel metadata, summarize or break down a saved funnel, or preview a definition without saving it.",
+      description: "List saved funnels, get funnel metadata, summarize or break down a saved funnel, or preview a definition without saving it. A period can contain at most 90 days.",
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       inputSchema: funnelsInput,
       outputSchema: reportOutput,

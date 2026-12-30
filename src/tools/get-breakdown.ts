@@ -2,9 +2,9 @@ import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { reportsApiRequest, type ReportsQuery } from "../reports/client";
 import { commerceBreakdown } from "./commerce-breakdown";
-import { aiGraphDimensions, breakdownInput, type BreakdownInput } from "./get-breakdown-input";
+import { acquisitionDimensions, aiGraphDimensions, breakdownInput, pagesDimensions, type BreakdownInput } from "./get-breakdown-input";
 import {
-  calendarKeys, calendarQuery, pickFields, rejectUnsupported, validatePointBudget,
+  calendarKeys, calendarQuery, parseArgument, pickFields, rejectUnsupported, unknownDimension, validatePointBudget,
 } from "./report-arguments";
 import {
   acquisitionDistributionFields, acquisitionFilters, acquisitionSortFields, aiFilterFields, aiFilters, aiPageReportFilters,
@@ -46,12 +46,12 @@ async function options(input: BreakdownInput, authInfo: AuthInfo | undefined) {
     return reportResult({ items }, { scope: catalogScope(input), fields: extra, context: { returnedRows: items.length } });
   }
   if (target !== "ai_visibility" && target !== "funnel_pages") {
-    throw new Error("invalid-arguments: Select an options target.");
+    throw new Error("invalid-arguments: Select an options target: ai_visibility, funnel_pages or funnel_breakdowns.");
   }
   const ai = target === "ai_visibility";
   rejectUnsupported(input, [...pagedKeys, "target", "search", ...(ai ? ["dimension", "filters"] : [])], target);
   if (ai && (!dimension || !aiFilterDimensions.includes(dimension as (typeof aiFilterDimensions)[number]))) {
-    throw new Error("invalid-arguments: Select an AI filter dimension.");
+    throw unknownDimension("AI filter", aiFilterDimensions);
   }
   rejectUnsupported(input.filters, ai ? Object.keys(aiFilterFields) : [], target);
   const upstreamLimit = Math.min(limit + offset, 500);
@@ -59,7 +59,7 @@ async function options(input: BreakdownInput, authInfo: AuthInfo | undefined) {
   const { query, filters, scope } = calendarQuery(input);
   const { data } = await reportsApiRequest<ReportRow>(authInfo,
     ai ? "/reports/ai-visibility/filter-options" : "/funnels/options/pages",
-    { ...query, search, ...(ai ? { dimension, limit: upstreamLimit, ...aiFilters.parse(input.filters ?? {}) } : { limit, offset }) },
+    { ...query, search, ...(ai ? { dimension, limit: upstreamLimit, ...parseArgument("filters", aiFilters, input.filters ?? {}) } : { limit, offset }) },
   );
   const rows = reportRows(ai ? data.options : data.items);
   const page = ai
@@ -74,16 +74,16 @@ async function acquisition(input: BreakdownInput, authInfo: AuthInfo | undefined
   rejectUnsupported(input, [
     ...pagedKeys, "dimension", "filters", "trafficScope", "interval", "groupBy", "columns", "sortBy", "sortEventMetricName", "sortDirection",
   ], "Acquisition");
-  const supported = ["channels", "campaigns", "source", "medium"];
   const dimension = input.dimension === "acquisition" ? undefined : input.dimension;
-  if (dimension && !supported.includes(dimension)) throw new Error("invalid-arguments: Unknown Acquisition breakdown dimension.");
-  const selected = acquisitionFilters.parse(input.filters ?? {});
+  if (dimension && !(acquisitionDimensions as readonly string[]).includes(dimension)) throw unknownDimension("Acquisition breakdown", acquisitionDimensions);
+  rejectUnsupported(input.filters, Object.keys(acquisitionFilters.shape), "Acquisition filters");
+  const selected = parseArgument("filters", acquisitionFilters, input.filters ?? {});
   if (input.trafficScope && selected.trafficScope && input.trafficScope !== selected.trafficScope) {
     throw new Error("invalid-arguments: Provide one Acquisition consent filter.");
   }
   const trafficScope = input.trafficScope ?? selected.trafficScope;
-  const sortBy = input.sortBy === undefined ? undefined : acquisitionSortFields.parse(input.sortBy);
-  const columns = input.columns?.map((column) => acquisitionSortFields.exclude(["event_metric"]).parse(column));
+  const sortBy = input.sortBy === undefined ? undefined : parseArgument("sortBy", acquisitionSortFields, input.sortBy);
+  const columns = input.columns?.map((column) => parseArgument("columns", acquisitionSortFields.exclude(["event_metric"]), column));
   if (columns && sortBy && sortBy !== "event_metric" && !columns.includes(sortBy)) {
     throw new Error("invalid-arguments: Include the Acquisition sort column in columns.");
   }
@@ -98,7 +98,7 @@ async function acquisition(input: BreakdownInput, authInfo: AuthInfo | undefined
   validatePointBudget(range, interval);
   const requestedGroupBy = input.groupBy === undefined || input.groupBy === "none"
     ? input.groupBy
-    : acquisitionDistributionFields.parse(input.groupBy);
+    : parseArgument("groupBy", acquisitionDistributionFields, input.groupBy);
   const defaultChannelGrouping = dimension === "channels" && input.groupBy === undefined
     && !acquisitionSubgroupFields.some((field) => sortBy === field || columns?.includes(field));
   const groupBy = defaultChannelGrouping ? "channel" : requestedGroupBy;
@@ -149,10 +149,11 @@ async function readBreakdown(
   let serverPaged = false;
   if (report === "overview") {
     rejectUnsupported(input, [...pagedKeys, "filters"], report);
-    if (!Object.prototype.hasOwnProperty.call(overviewRows, dimension)) throw new Error("invalid-arguments: Unknown Overview breakdown.");
+    if (!Object.prototype.hasOwnProperty.call(overviewRows, dimension)) throw unknownDimension("Overview breakdown", Object.keys(overviewRows));
     path = "/reports/overview";
-    applied = overviewFilters.parse(input.filters ?? {});
-    params = { ...query, interval: "day", ...overviewFilters.parse(input.filters ?? {}) };
+    const selected = parseArgument("filters", overviewFilters, input.filters ?? {});
+    applied = selected;
+    params = { ...query, interval: "day", ...selected };
     rows = overviewRows[dimension as keyof typeof overviewRows];
   } else if (report === "pages") {
     switch (dimension) {
@@ -184,24 +185,26 @@ async function readBreakdown(
         params = { ...query, steps: input.steps ?? 2, limit: input.limit ?? 50, destinationPath: input.destinationPath };
         break;
       default:
-        throw new Error("invalid-arguments: Unknown Pages breakdown.");
+        throw unknownDimension("Pages breakdown", pagesDimensions);
     }
   } else if (report === "ai_visibility") {
     rejectUnsupported(input, [...pagedKeys, "filters", ...(dimension !== "pageAgent" ? ["interval"] : [])], "AI Visibility");
     if (dimension === "pageAgent") {
       path = "/reports/ai-visibility/page-report";
-      applied = aiPageReportFilters.parse(input.filters ?? {});
-      params = { ...query, ...aiPageReportFilters.parse(input.filters ?? {}) };
+      const pageReportFilters = parseArgument("filters", aiPageReportFilters, input.filters ?? {});
+      applied = pageReportFilters;
+      params = { ...query, ...pageReportFilters };
       rows = ["rows"];
     } else {
       if (!aiGraphDimensions.includes(dimension as (typeof aiGraphDimensions)[number])) {
-        throw new Error("invalid-arguments: Unknown AI graph dimension.");
+        throw unknownDimension("AI Visibility breakdown", [...aiGraphDimensions, "pageAgent"]);
       }
       interval = input.interval ?? "day";
       validatePointBudget(range, input.interval ?? "day");
       path = "/reports/ai-visibility/graphs";
-      applied = aiFilters.parse(input.filters ?? {});
-      params = { ...query, ...aiFilters.parse(input.filters ?? {}), category: dimension, interval };
+      const graphFilters = parseArgument("filters", aiFilters, input.filters ?? {});
+      applied = graphFilters;
+      params = { ...query, ...graphFilters, category: dimension, interval };
       rows = ["points"];
     }
   } else {
@@ -265,7 +268,7 @@ export function registerGetBreakdownTool(server: McpServer) {
     "get_breakdown",
     {
       title: "Hardal breakdown by dimension",
-      description: "Aggregate Overview, Acquisition, Pages, Commerce or AI Visibility breakdowns, or supported filter options.",
+      description: "Aggregate Overview, Acquisition, Pages, Commerce or AI Visibility breakdowns, or supported filter options. A period can contain at most 90 days. Overview, Acquisition, Commerce items and AI Visibility accept filters, each its own set. Pages and events accept none.",
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       inputSchema: breakdownInput,
       outputSchema: reportOutput,

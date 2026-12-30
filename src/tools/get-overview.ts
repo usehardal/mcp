@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { reportsApiRequest, reportsApiRequests, type ReportRequest } from "../reports/client";
 import {
-  calendarKeys, calendarQuery, pickFields, rejectUnsupported, scopeKeys, validatePointBudget,
+  calendarKeys, calendarQuery, parseArgument, pickFields, rejectUnsupported, scopeKeys, validatePointBudget,
 } from "./report-arguments";
 import { aiFilters, overviewFilterFields } from "./report-filters";
 import { reportRows, type ReportRow } from "./report-result";
@@ -45,7 +45,7 @@ export function registerGetOverviewTool(server: McpServer) {
     "get_overview",
     {
       title: "Hardal analytics overview",
-      description: "Overview, rolling Realtime, Pages metrics and trends, aggregate Sessions, Commerce or AI Visibility.",
+      description: "Overview, rolling Realtime, Pages metrics and trends, aggregate Sessions, Commerce or AI Visibility. A period can contain at most 90 days. Only Overview and AI Visibility accept filters.",
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       inputSchema: overviewInput,
       outputSchema: reportOutput,
@@ -77,7 +77,7 @@ export function registerGetOverviewTool(server: McpServer) {
         validatePointBudget(range, interval, seriesCount);
       }
 
-      const aiQuery = report === "ai_visibility" ? aiFilters.parse(input.filters ?? {}) : undefined;
+      const aiQuery = report === "ai_visibility" ? parseArgument("filters", aiFilters, input.filters ?? {}) : undefined;
       const request = (path: string, options?: typeof query): ReportRequest => ({ path, query: { ...query, ...options } });
       let requests: ReportRequest[];
       switch (report) {

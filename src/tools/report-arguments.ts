@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { timezoneOrigin } from "./output/context";
+import { maxErrorMessageLength, maxFields, ToolFailure } from "./output/errors";
 import { buildReportQuery, calendarDate, DEFAULT_TIMEFRAME, DEFAULT_TIMEZONE, timeRangeInput, type ReportInput } from "./shared";
 
 export { calendarDate };
@@ -10,7 +11,7 @@ export const reportPeriod = z.union([
 ]);
 export const reportTimeInput = {
   ...timeRangeInput,
-  period: reportPeriod.optional().describe("Use a calendar preset or explicit startDate and endDate."),
+  period: reportPeriod.optional().describe("Use a calendar preset or explicit startDate and endDate, at most 90 days."),
 };
 export const paginationInput = {
   limit: z.number().int().min(1).max(50).optional(),
@@ -36,8 +37,25 @@ export function pickFields<T extends object, K extends keyof T>(value: T, keys: 
 export function rejectUnsupported(value: object | undefined, allowed: readonly string[], report: string): void {
   const unsupported = Object.entries(value ?? {}).filter(([key, entry]) => entry !== undefined && !allowed.includes(key));
   if (unsupported.length) {
-    throw new Error(`unsupported-filter: ${unsupported.map(([key]) => key).join(", ")} is unsupported for ${report}.`);
+    const supported = allowed.length ? `Supported: ${allowed.join(", ")}.` : "It takes no filters.";
+    throw new Error(`unsupported-filter: ${unsupported.map(([key]) => key).join(", ")} is unsupported for ${report}. ${supported}`);
   }
+}
+
+/** Parses one tool argument, naming the argument and what it accepts when it is invalid. */
+export function parseArgument<T extends z.ZodType>(name: string, schema: T, value: unknown): z.output<T> {
+  const parsed = schema.safeParse(value);
+  if (parsed.success) return parsed.data;
+  const issues = parsed.error.issues.slice(0, maxFields).map((issue) => ({ field: [name, ...issue.path].join("."), message: issue.message }));
+  throw new ToolFailure(
+    "invalid-arguments",
+    issues.map(({ field, message }) => `${field}: ${message}`).join("; ").slice(0, maxErrorMessageLength),
+    { fields: issues.map(({ field }) => field) },
+  );
+}
+
+export function unknownDimension(report: string, supported: readonly string[]): ToolFailure {
+  return new ToolFailure("invalid-arguments", `Unknown ${report} dimension. Supported: ${supported.join(", ")}.`, { fields: ["dimension"] });
 }
 
 export const scopeKeys = ["tenantId", "sourceId"];
@@ -58,7 +76,7 @@ export function validateRange(range: CalendarRange): CalendarRange {
     throw new Error("invalid-date-range: Provide real dates with startDate on or before endDate.");
   }
   if (calendarDays(range) > 90) {
-    throw new Error("range-too-large: A report period can contain at most 90 calendar days.");
+    throw new Error("range-too-large: A report period can contain at most 90 calendar days. Use a separate call for each part of a longer period. Do not add up unique visitors across calls.");
   }
   return range;
 }

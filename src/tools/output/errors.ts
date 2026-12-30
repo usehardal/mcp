@@ -16,7 +16,8 @@ const retryableCodes: ReadonlySet<ToolErrorCode> = new Set([
   "quota-exceeded", "tenant-busy", "deadline-exceeded", "upstream-unavailable",
 ]);
 const codedMessage = /^([a-z]+(?:-[a-z]+)*): (.+)$/s;
-const maxFields = 20;
+export const maxFields = 20;
+export const maxErrorMessageLength = 512;
 
 export class ToolFailure extends Error {
   readonly code: ToolErrorCode;
