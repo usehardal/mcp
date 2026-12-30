@@ -60,6 +60,10 @@ it.each(["grant", "rollout switch off"])("POST / preserves the tool-call event f
     organization_id: "55555555-5555-4555-8555-555555555555",
     tenant_id: tenantId,
     mcp_result_status: "rows",
+    mcp_tool_variant: "overview",
+    mcp_filter_names: ["sourceId"],
+    mcp_date_range_days: 7,
+    mcp_date_preset: "custom",
   });
 });
 

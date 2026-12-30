@@ -113,7 +113,7 @@ In production the service private key lives in Azure Key Vault (`SERVICE_PRIVATE
 
 Every tool returns aggregates only — counts, totals, rankings, time series — never per-visitor records, so no personal data passes through this server. Access is read-only and scoped to the workspaces you approve.
 
-To see how the server is used, it sends usage metadata to Hardal's product analytics (PostHog): which tool was called, how long it took, the error code when it failed, the argument names, the AI app and MCP client, and your Hardal user, workspace and organization IDs. Argument values, report data, error text and your conversation are never sent. Usage analytics is off unless `POSTHOG_ENABLED` and `POSTHOG_PROJECT_TOKEN` are set.
+To see how the server is used, it sends usage metadata to Hardal's product analytics (PostHog): which tool was called, how long it took, the error code when it failed, the argument names, the AI app and MCP client, and your Hardal user, workspace and organization IDs. Tool calls also record the allowlisted tool variant, dimension, metric and filter names, and date range length and preset when applicable. Raw argument values such as filter values, search strings, dates and customer event names are never sent. Report data, error text and your conversation are never sent. Usage analytics is off unless `POSTHOG_ENABLED` and `POSTHOG_PROJECT_TOKEN` are set.
 
 Usage analytics also requires Beacon to return an affirmative product analytics consent flag for the current request.
 
