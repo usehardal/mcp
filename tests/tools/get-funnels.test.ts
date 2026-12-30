@@ -45,11 +45,12 @@ describe("get_funnels source scope [P2]", () => {
     expect(result.isError).toBeUndefined();
   });
 
-  it("rejects a sourceId on a funnel summary instead of mislabeling it", async () => {
+  it("rejects another sourceId on a funnel summary instead of mislabeling it", async () => {
+    requests.mockResolvedValue({ data: { funnelId: FUNNEL, sourceId: "44444444-4444-4444-4444-444444444444" } });
     const result = await funnelsHandler()({ tenantId: TENANT, funnelId: FUNNEL, sourceId: SOURCE }, extra);
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain("saved");
-    expect(requests).not.toHaveBeenCalled();
+    expect(requests.mock.calls).toEqual([[extra.authInfo, `/funnels/${FUNNEL}`, { tenantId: TENANT }]]);
   });
 
   it("summarizes without sending sourceId and labels the funnel's own saved source", async () => {

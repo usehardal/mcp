@@ -3,7 +3,7 @@ import { reportsApiRequests } from "../reports/client";
 import { buildReportQuery, filtersLine } from "./shared";
 import {
   calendarDays, parseArgument, rejectUnsupported, resolveCalendar,
-  shiftDays, validateRange, type CalendarRange,
+  sameRange, shiftDays, validateRange, type CalendarRange,
 } from "./report-arguments";
 import {
   acquisitionFilterFields, acquisitionFilters, acquisitionQuery, appliedAcquisitionControls, overviewFilterFields, overviewFilters,
@@ -37,6 +37,12 @@ function comparisonRange(current: CalendarRange, comparison: ComparisonInput): C
   return { startDate: shiftDays(current.startDate, -calendarDays(current)), endDate: shiftDays(current.startDate, -1) };
 }
 
+function dateFields(name: "current" | "previous", startDate?: string, endDate?: string): CalendarRange | undefined {
+  if (startDate === undefined && endDate === undefined) return undefined;
+  if (!startDate || !endDate) throw new Error(`invalid-date-range: Supply both ${name}Start and ${name}End.`);
+  return validateRange({ startDate, endDate });
+}
+
 function metricValue(value: unknown): number | null {
   const number = typeof value === "object" && value !== null && "value" in value ? value.value : value;
   return typeof number === "number" && Number.isFinite(number) ? number : null;
@@ -47,27 +53,25 @@ export function registerComparePeriodsTool(server: McpServer) {
     "compare_periods",
     {
       title: "Compare two Hardal periods",
-      description: "Compare Overview or Acquisition by calendar period and calculate absolute and relative changes. Each period can contain at most 90 days.",
+      description: "Compare Overview or Acquisition by calendar period and calculate absolute and relative changes. Supply period and comparison. Each period can contain at most 90 days.",
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       inputSchema: compareInput,
       outputSchema: reportOutput,
     },
     guard<typeof compareInput>("compare_periods", async ({ report = "overview", filters, ...input }, extra) => {
       const { currentStart, currentEnd, previousStart, previousEnd, period, comparison } = input;
-      const legacyDates = currentStart !== undefined || currentEnd !== undefined || previousStart !== undefined || previousEnd !== undefined;
-      if (legacyDates && (period || comparison)) throw new Error("invalid-arguments: Use period and comparison or the four date fields.");
-      let currentRange: CalendarRange;
-      let previousRange: CalendarRange;
-      if (legacyDates) {
-        if (!currentStart || !currentEnd || !previousStart || !previousEnd) {
-          throw new Error("invalid-date-range: Supply all four comparison dates.");
-        }
-        currentRange = resolveCalendar({ ...input, startDate: currentStart, endDate: currentEnd });
-        previousRange = validateRange({ startDate: previousStart, endDate: previousEnd });
-      } else {
-        if (!period || !comparison) throw new Error("invalid-arguments: Supply period and comparison.");
-        currentRange = resolveCalendar(input);
-        previousRange = validateRange(comparisonRange(currentRange, comparison));
+      const currentDates = dateFields("current", currentStart, currentEnd);
+      const previousDates = dateFields("previous", previousStart, previousEnd);
+      if (!(period || currentDates) || !(comparison || previousDates)) {
+        throw new Error("invalid-arguments: Supply period and comparison.");
+      }
+      const currentRange = resolveCalendar({ ...input, ...(period ? {} : currentDates) });
+      if (currentDates && !sameRange(currentRange, currentDates)) {
+        throw new Error("invalid-arguments: period and currentStart/currentEnd describe different dates. Use only period and comparison.");
+      }
+      const previousRange = comparison ? validateRange(comparisonRange(currentRange, comparison)) : previousDates!;
+      if (previousDates && !sameRange(previousRange, previousDates)) {
+        throw new Error("invalid-arguments: comparison and previousStart/previousEnd describe different dates. Use only period and comparison.");
       }
 
       const allowedFilters = report === "acquisition" ? Object.keys(acquisitionFilterFields) : Object.keys(overviewFilterFields);

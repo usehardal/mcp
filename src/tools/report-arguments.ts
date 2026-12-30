@@ -61,6 +61,13 @@ export function unknownDimension(report: string, supported: readonly string[]): 
 export const scopeKeys = ["tenantId", "sourceId"];
 export const calendarKeys = [...scopeKeys, "period", "timeframe", "startDate", "endDate", "timezone"];
 
+/** Drops arguments that cannot change the result and names them for the response. */
+export function ignoreArguments<T extends object, K extends keyof T & string>(input: T, keys: readonly K[]) {
+  const ignored = keys.filter((key) => input[key] !== undefined);
+  const kept = Object.fromEntries(Object.entries(input).filter(([key]) => !(keys as readonly string[]).includes(key))) as Omit<T, K>;
+  return { kept, ignored };
+}
+
 export function shiftDays(date: string, days: number): string {
   const shifted = new Date(`${date}T00:00:00Z`);
   shifted.setUTCDate(shifted.getUTCDate() + days);
@@ -81,6 +88,10 @@ export function validateRange(range: CalendarRange): CalendarRange {
   return range;
 }
 
+export function sameRange(left: CalendarRange, right: CalendarRange): boolean {
+  return left.startDate === right.startDate && left.endDate === right.endDate;
+}
+
 export function resolveCalendar(input: CalendarInput, now = new Date()): CalendarRange {
   const timezone = input.timezone ?? DEFAULT_TIMEZONE;
   let formatter: Intl.DateTimeFormat;
@@ -92,7 +103,12 @@ export function resolveCalendar(input: CalendarInput, now = new Date()): Calenda
 
   const { period, timeframe, startDate, endDate } = input;
   if (period && (timeframe !== undefined || startDate !== undefined || endDate !== undefined)) {
-    throw new Error("invalid-arguments: Use period or the existing timeframe and date fields.");
+    const range = resolveCalendar({ ...input, timeframe: undefined, startDate: undefined, endDate: undefined }, now);
+    const datesOmitted = timeframe === "custom" && startDate === undefined && endDate === undefined && "startDate" in period;
+    if (!datesOmitted && !sameRange(range, resolveCalendar({ ...input, period: undefined }, now))) {
+      throw new Error("invalid-arguments: period and the timeframe or date fields describe different dates. Use only period.");
+    }
+    return range;
   }
   if (period && "startDate" in period) return validateRange(period);
   if (timeframe === "custom" || startDate !== undefined || endDate !== undefined) {

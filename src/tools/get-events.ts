@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { reportsApiRequest } from "../reports/client";
 import { DEFAULT_TIMEZONE } from "./shared";
 import {
-  calendarKeys, calendarQuery, rejectUnsupported, scopeKeys, validatePointBudget,
+  calendarKeys, calendarQuery, ignoreArguments, rejectUnsupported, scopeKeys, validatePointBudget,
 } from "./report-arguments";
 import { pageRows, pagination, reportRows, type ReportRow } from "./report-result";
 import { catalogScope } from "./output/context";
@@ -22,16 +22,17 @@ export function registerGetEventsTool(server: McpServer) {
     "get_events",
     {
       title: "Hardal event counts",
-      description: "Aggregate event metrics and timeline, or event options for acquisition, commerce or funnels. A period can contain at most 90 days. There are no channel, country or device filters.",
+      description: "Aggregate event metrics and timeline, or event options for acquisition, commerce or funnels. A period can contain at most 90 days. There are no channel, country or device filters. target applies only to options mode, and funnel options take no dates.",
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       inputSchema: eventInput,
       outputSchema: reportOutput,
     },
-    guard<typeof eventInput>("get_events", async ({ mode = "overview", ...input }, extra) => {
+    guard<typeof eventInput>("get_events", async ({ mode = "overview", ...args }, extra) => {
       if (mode === "options") {
-        const { target, search, limit = 20, offset = 0 } = input;
+        const { target, search, limit = 20, offset = 0 } = args;
         if (!target) throw new Error("invalid-arguments: Event options require a target.");
         const catalog = target === "funnel";
+        const { kept: input, ignored } = ignoreArguments(args, catalog ? ["period", "timeframe", "startDate", "endDate"] : []);
         rejectUnsupported(input, [
           ...(catalog ? [...scopeKeys, "timezone"] : calendarKeys),
           "target", "limit", "offset", ...(target !== "commerce" ? ["search"] : []),
@@ -51,10 +52,11 @@ export function registerGetEventsTool(server: McpServer) {
           scope: calendar?.scope ?? catalogScope(input),
           filters: calendar?.filters,
           fields: { mode, target, ...(catalog ? { timeBasis: "catalog" } : {}) },
-          context: { applied: { search }, pagination: page.pagination },
+          context: { applied: { search }, pagination: page.pagination, ignoredArguments: ignored },
         });
       }
 
+      const { kept: input, ignored } = ignoreArguments(args, ["target"]);
       rejectUnsupported(input, [
         ...calendarKeys, "interval", "metricEventNames", "conversionEventNames", "timeline", "metricsOnly", "limit", "offset",
       ], "events overview");
@@ -71,6 +73,7 @@ export function registerGetEventsTool(server: McpServer) {
       });
       const context = {
         previousRange: data.previousRange,
+        ignoredArguments: ignored,
         interval,
         applied: {
           metricEventNames, conversionEventNames, metricsOnly,
