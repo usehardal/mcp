@@ -290,7 +290,7 @@ describe("tool result envelope", () => {
   it.each<[string, string | null, string, string | undefined]>([
     ["runs a saved funnel for its own source", SOURCE, SOURCE, undefined],
     ["rejects another source for a saved funnel", SOURCE, OTHER_SOURCE,
-      `invalid-arguments: This saved funnel uses source ${SOURCE}. Remove sourceId to use it, or preview the same steps with your sourceId.`],
+      "invalid-arguments: This saved funnel uses another source, which metadata mode shows. Remove sourceId to use it, or preview the same steps with your sourceId."],
     ["rejects one source for a funnel that covers all sources", null, SOURCE,
       "invalid-arguments: This saved funnel covers all sources. Remove sourceId to use it, or preview the same steps with your sourceId."],
   ])("%s", async (_name, saved, requested, message) => {

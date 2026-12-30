@@ -72,11 +72,16 @@ export function registerGetFunnelsTool(server: McpServer) {
       }
       if (sourceId) {
         const { data: saved } = await reportsApiRequest<ReportRow>(extra.authInfo, path, { tenantId });
-        if (typeof saved.sourceId !== "string" || saved.sourceId.toLowerCase() !== sourceId.toLowerCase()) {
-          const source = typeof saved.sourceId === "string" ? `uses source ${saved.sourceId}` : "covers all sources";
+        if (typeof saved.sourceId !== "string") {
           throw new ToolFailure(
             "invalid-arguments",
-            `This saved funnel ${source}. Remove sourceId to use it, or preview the same steps with your sourceId.`,
+            "This saved funnel covers all sources. Remove sourceId to use it, or preview the same steps with your sourceId.",
+          );
+        }
+        if (saved.sourceId.toLowerCase() !== sourceId.toLowerCase()) {
+          throw new ToolFailure(
+            "invalid-arguments",
+            "This saved funnel uses another source, which metadata mode shows. Remove sourceId to use it, or preview the same steps with your sourceId.",
           );
         }
       }
