@@ -68,7 +68,7 @@ export const mcpRoutes = new Elysia().all("/", async ({ request, body }) => {
     },
   };
 
-  const server = createMcpServer();
+  const server = createMcpServer(undefined, introspection.scopes);
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,

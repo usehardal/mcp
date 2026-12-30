@@ -3,9 +3,9 @@ import { toolCallContext } from "../reports/tool-call";
 import {
   CLIENT_ASSERTION_TYPE_JWT_BEARER,
   GRANT_TYPE_TOKEN_EXCHANGE,
-  REPORTS_READ_SCOPE,
   TOKEN_TYPE_ACCESS_TOKEN,
   TOKEN_TYPE_JWT,
+  type ReportsApiScope,
 } from "./constants";
 import { discoverAuthorizationServer } from "./discovery";
 import { createServiceAssertion } from "./service-assertion";
@@ -25,7 +25,7 @@ type ExchangeResponse = {
   error_description?: string;
 };
 
-export async function exchangeForReportsApiToken(subjectToken: string): Promise<DelegatedToken> {
+export async function exchangeForReportsApiToken(subjectToken: string, scope: ReportsApiScope): Promise<DelegatedToken> {
   const context = toolCallContext();
   if (context) context.exchanges += 1;
   const metadata = await discoverAuthorizationServer();
@@ -44,7 +44,7 @@ export async function exchangeForReportsApiToken(subjectToken: string): Promise<
       client_assertion: assertion,
       client_assertion_type: CLIENT_ASSERTION_TYPE_JWT_BEARER,
       resource: config.oauth.reportsApiResource,
-      scope: REPORTS_READ_SCOPE,
+      scope,
     }),
   });
 

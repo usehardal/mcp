@@ -43,7 +43,7 @@ afterEach(() => {
 describe("exchangeForReportsApiToken", () => {
   it("requests a Reports API-scoped token through token exchange", async () => {
     tokenBody = { access_token: "token-B", token_type: "Bearer", expires_in: 300, scope: "reports:read" };
-    const result = await exchangeForReportsApiToken("token-A");
+    const result = await exchangeForReportsApiToken("token-A", "reports:read");
     expect(result.accessToken).toBe("token-B");
     expect(result.expiresInSeconds).toBe(300);
     expect(result.scopes).toEqual(["reports:read"]);
@@ -63,7 +63,7 @@ describe("exchangeForReportsApiToken", () => {
   it("throws with the server reason when the exchange is rejected", async () => {
     tokenStatus = 400;
     tokenBody = { error: "invalid_grant", error_description: "bad token" };
-    await expect(exchangeForReportsApiToken("token-A")).rejects.toThrow(/token exchange failed: bad token/);
+    await expect(exchangeForReportsApiToken("token-A", "reports:read")).rejects.toThrow(/token exchange failed: bad token/);
   });
 
   it("gives up on a hung token endpoint at the auth timeout", async () => {
@@ -81,7 +81,7 @@ describe("exchangeForReportsApiToken", () => {
       });
     }) as typeof fetch;
     try {
-      await expect(exchangeForReportsApiToken("token-A")).rejects.toThrow(/timed out/);
+      await expect(exchangeForReportsApiToken("token-A", "reports:read")).rejects.toThrow(/timed out/);
     } finally {
       config.oauth.authTimeoutMs = configuredTimeout;
     }

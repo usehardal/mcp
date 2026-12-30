@@ -47,6 +47,9 @@ describe("reportsApiRequest failures", () => {
   it.each([
     [403, "tenant-not-granted", "access-denied", false],
     [404, "funnel-not-found", "resource-not-found", false],
+    [404, "destination-not-found", "resource-not-found", false],
+    [403, "role-not-allowed", "access-denied", false],
+    [403, "feature-not-enabled", "feature-unavailable", false],
     [400, "tenant-required", "invalid-arguments", false],
     [503, undefined, "upstream-unavailable", true],
   ])("maps a Beacon %s %s response to %s", async (status, code, expected, retryable) => {
