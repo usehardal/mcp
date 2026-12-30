@@ -76,7 +76,7 @@ export function validateRange(range: CalendarRange): CalendarRange {
     throw new Error("invalid-date-range: Provide real dates with startDate on or before endDate.");
   }
   if (calendarDays(range) > 90) {
-    throw new Error("range-too-large: A report period can contain at most 90 calendar days. Use a separate call for each part of a longer period.");
+    throw new Error("range-too-large: A report period can contain at most 90 calendar days. Use a separate call for each part of a longer period. Do not add up unique visitors across calls.");
   }
   return range;
 }

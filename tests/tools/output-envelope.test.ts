@@ -184,7 +184,7 @@ describe("tool result envelope", () => {
     ["Commerce overview country filter", "get_overview", { report: "commerce", period, filters: { country: "secret-value" } },
       "unsupported-filter", "filters is unsupported for commerce. Supported: tenantId, sourceId, period, timeframe, startDate, endDate, timezone, interval."],
     ["Long period", "get_overview", { period: { startDate: "2026-01-01", endDate: "2026-06-30" } },
-      "range-too-large", "A report period can contain at most 90 calendar days. Use a separate call for each part of a longer period."],
+      "range-too-large", "A report period can contain at most 90 calendar days. Use a separate call for each part of a longer period. Do not add up unique visitors across calls."],
   ])("explains a rejected %s and what is supported", async (_name, tool, args, code, message) => {
     const { server, client } = await connect();
     try {
