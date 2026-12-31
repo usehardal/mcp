@@ -43,7 +43,7 @@ export function registerGetDestinationsTool(server: McpServer) {
     {
       title: "Read Hardal destinations",
       description:
-        "See where a source sends its events (advertising platforms and webhooks): each destination's status, settings and event rules, and which platforms can be connected. Use the platforms this tool returns, not platform names you know. Read-only. To change, pause or resume a destination, use preview_destination_change. Creating and deleting one is done in the Hardal dashboard. It never returns access tokens. Never ask the user for a platform access token or secret.",
+        "See where a source sends its events (advertising platforms and webhooks): each destination's status, settings and event rules, and which platforms can be connected. Use the platforms this tool returns, not platform names you know. Read-only. To create, change, pause or resume a destination, use preview_destination_change. Deleting one is done in the Hardal dashboard. It never returns access tokens. Never ask the user for a platform access token or secret.",
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       inputSchema: destinationsInput,
       outputSchema: catalogOutput,

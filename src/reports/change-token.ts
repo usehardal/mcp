@@ -5,7 +5,7 @@ import { destinationChange, type DestinationChange } from "../tools/destination-
 import { ToolFailure } from "../tools/output/errors";
 import { seal, unseal } from "./sealing";
 
-const tokenLifetimeMs = 10 * 60_000;
+export const tokenLifetimeMs = 10 * 60_000;
 
 export const changeTokenInput = z.string().min(16).max(72_000).regex(/^[A-Za-z0-9_-]+$/);
 
@@ -15,6 +15,10 @@ function sealingKey(): Buffer {
   const value = config.reports.selectionKey;
   if (!value) throw new ToolFailure("feature-unavailable", "Changing destinations is not configured on this server.");
   return Buffer.from(value, "base64url");
+}
+
+export function previewExpired(): ToolFailure {
+  return new ToolFailure("change-expired", "This preview is no longer valid. Nothing was changed. Make a new preview and show it to the user again.");
 }
 
 /** The token opens only for the user, app and tenant it was made for. */
@@ -43,5 +47,5 @@ export function openChange(authInfo: AuthInfo | undefined, tenantId: string, cha
   } catch {
     // An altered token and one made for someone else get the same answer as an expired one.
   }
-  throw new ToolFailure("change-expired", "This preview is no longer valid. Nothing was changed. Make a new preview and show it to the user again.");
+  throw previewExpired();
 }
