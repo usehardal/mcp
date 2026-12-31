@@ -71,7 +71,7 @@ describe("get_destinations", () => {
     scopes = ["reports:read"];
     const reportsOnly = await toolNames();
     expect(reportsOnly).toHaveLength(8);
-    expect(allowed).toEqual([...reportsOnly, "get_destinations"]);
+    expect(allowed).toEqual([...reportsOnly, "get_destinations", "preview_destination_change", "apply_destination_change"]);
     expect((await call({ mode: "platforms" })).isError).toBe(true);
     expect(requests).toEqual([]);
   });

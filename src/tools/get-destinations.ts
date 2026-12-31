@@ -2,23 +2,12 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { DESTINATIONS_MANAGE_SCOPE } from "../oauth/constants";
 import { reportsApiRequest, type ReportsQuery } from "../reports/client";
+import type { Destination, Platform } from "./destination-change";
 import { catalogContext } from "./output/context";
 import { ToolFailure } from "./output/errors";
 import { envelope, guard } from "./output/result";
 import { catalogOutput } from "./output/tool-outputs";
 import { tenantIdInput } from "./shared";
-
-type Platform = { platform: string; name: string; createdOnlyInBeacon: boolean };
-
-type Destination = {
-  id: string;
-  platform: string;
-  name: string;
-  status: string;
-  statusReason: string | null;
-  consentedOnly: boolean;
-  testMode: { endsAt: string } | null;
-};
 
 const destinationsInput = {
   tenantId: tenantIdInput,
@@ -36,7 +25,7 @@ const reasons: Record<string, string> = {
   "source-inactive": "the source is not active",
 };
 
-function destinationLine(destination: Destination): string {
+export function destinationLine(destination: Destination): string {
   const { id, name, platform, status, statusReason, consentedOnly, testMode } = destination;
   const reason = statusReason ? ` (${reasons[statusReason] ?? statusReason})` : "";
   const consent = consentedOnly ? "consented events only" : "events with and without consent";
@@ -54,7 +43,7 @@ export function registerGetDestinationsTool(server: McpServer) {
     {
       title: "Read Hardal destinations",
       description:
-        "See where a source sends its events (advertising platforms and webhooks): each destination's status, settings and event rules, and which platforms can be connected. Use the platforms this tool returns, not platform names you know. Read-only: it cannot create, change, pause or delete a destination, and it never returns access tokens. Never ask the user for a platform access token or secret.",
+        "See where a source sends its events (advertising platforms and webhooks): each destination's status, settings and event rules, and which platforms can be connected. Use the platforms this tool returns, not platform names you know. Read-only. To change, pause or resume a destination, use preview_destination_change. Creating and deleting one is done in the Hardal dashboard. It never returns access tokens. Never ask the user for a platform access token or secret.",
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       inputSchema: destinationsInput,
       outputSchema: catalogOutput,

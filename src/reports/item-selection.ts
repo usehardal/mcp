@@ -1,14 +1,13 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import { z } from "zod";
 import { config } from "../config";
 import { commerceFilterFields, commerceGroupFields } from "../tools/report-filters";
 import type { ReportsQuery } from "./client";
+import { seal, unseal } from "./sealing";
 
 const selectionLifetimeMs = 15 * 60_000;
-const nonceBytes = 12;
-const tagBytes = 16;
-const audience = Buffer.from("hardal-mcp:commerce-selection:v1");
+const purpose = "hardal-mcp:commerce-selection:v1";
 const reportSettingsVersion = z.string().regex(/^[a-f0-9]{64}$/);
 
 export const itemSelectionId = z.string().min(16).max(72_000).regex(/^[A-Za-z0-9_-]+$/);
@@ -56,28 +55,14 @@ function selectionScope(authInfo: AuthInfo | undefined, query: ReportsQuery): st
 
 export function sealItemSelection(authInfo: AuthInfo | undefined, query: ReportsQuery, item: SelectedItem): string {
   const scope = selectionScope(authInfo, query);
-  const nonce = randomBytes(nonceBytes);
-  const cipher = createCipheriv("aes-256-gcm", selectionKey(), nonce);
-  cipher.setAAD(audience);
-  const encrypted = Buffer.concat([
-    cipher.update(JSON.stringify({ scope, expiresAt: Date.now() + selectionLifetimeMs, item })),
-    cipher.final(),
-  ]);
-  return itemSelectionId.parse(Buffer.concat([nonce, encrypted, cipher.getAuthTag()]).toString("base64url"));
+  return itemSelectionId.parse(seal(selectionKey(), purpose, { scope, expiresAt: Date.now() + selectionLifetimeMs, item }));
 }
 
 export function openItemSelection(authInfo: AuthInfo | undefined, query: ReportsQuery, selectionId: string): SelectedItem {
   const scope = selectionScope(authInfo, query);
   const key = selectionKey();
   try {
-    const packed = Buffer.from(selectionId, "base64url");
-    const nonce = packed.subarray(0, nonceBytes);
-    const tag = packed.subarray(packed.length - tagBytes);
-    const encrypted = packed.subarray(nonceBytes, packed.length - tagBytes);
-    const decipher = createDecipheriv("aes-256-gcm", key, nonce);
-    decipher.setAAD(audience);
-    decipher.setAuthTag(tag);
-    const payload = selectionPayload.parse(JSON.parse(Buffer.concat([decipher.update(encrypted), decipher.final()]).toString("utf8")));
+    const payload = selectionPayload.parse(unseal(key, purpose, selectionId));
     if (payload.scope !== scope || payload.expiresAt <= Date.now()) throw new Error();
     return payload.item;
   } catch {

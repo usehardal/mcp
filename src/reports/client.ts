@@ -1,8 +1,9 @@
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import { config } from "../config";
-import { REPORTS_READ_SCOPE, type ReportsApiScope } from "../oauth/constants";
+import { REPORTS_READ_SCOPE, type DESTINATIONS_MANAGE_SCOPE, type ReportsApiScope } from "../oauth/constants";
 import { exchangeReportsApiToken } from "../oauth/exchange-cache";
-import { ToolFailure } from "../tools/output/errors";
+import { changeConflict } from "../tools/destination-change";
+import { ToolFailure, type ToolErrorCode } from "../tools/output/errors";
 import { reserveReportRequests, reserveTenantReportRequests } from "./rate-limit";
 import { awaitWithDeadline, deadlineFailure, toolCallContext } from "./tool-call";
 
@@ -26,12 +27,26 @@ type ReadOnlyPost = {
   body: object;
 };
 
+/** The only requests that change data. `destinationId` in the path must be a validated UUID. */
+type DestinationChange = {
+  method: "PATCH" | "POST";
+  path: `/destinations/${string}`;
+  body: object;
+  scope: typeof DESTINATIONS_MANAGE_SCOPE;
+};
+
 /** `scope` is the only permission the exchanged token carries. Defaults to reading reports. */
 export type ReportRequest =
   | { path: string; query?: ReportsQuery; method?: "GET"; scope?: ReportsApiScope }
-  | (ReadOnlyPost & { query?: ReportsQuery; scope?: undefined });
+  | (ReadOnlyPost & { query?: ReportsQuery; scope?: undefined })
+  | (DestinationChange & { query: ReportsQuery });
 
 const deniedExchange = /invalid_grant|invalid_token|unauthorized_client|invalid_scope|invalid_target|access_denied/;
+
+/** After one of these, Beacon may still have saved the change. */
+const unconfirmedCodes: ReadonlySet<ToolErrorCode> = new Set([
+  "deadline-exceeded", "upstream-unavailable", "response-too-large", "upstream-contract-mismatch",
+]);
 
 function buildUrl(path: string, query?: ReportsQuery) {
   const url = new URL(`${config.oauth.reportsApiResource}${path}`);
@@ -90,6 +105,8 @@ function upstreamFailure(response: Response, code: unknown): ToolFailure {
   if (code === "destination-not-found") {
     return new ToolFailure("resource-not-found", "This tenant has no such destination (destination-not-found). List the source's destinations first.");
   }
+  const conflict = response.status === 409 ? changeConflict(code) : undefined;
+  if (conflict) return conflict;
   if (response.status === 404) return new ToolFailure("resource-not-found", `Beacon has no such report or funnel${reason}.`);
   if (response.status === 429) {
     return new ToolFailure("quota-exceeded", `Beacon rate limited the report request${reason}.`, {
@@ -142,6 +159,33 @@ async function readEnvelope<T>(
   }
 }
 
+function changeFailure(error: unknown, status: number | undefined): unknown {
+  // Beacon also checks the connection after it saved, so a 401 doesn't tell whether it did.
+  return status === 401 || (error instanceof ToolFailure && unconfirmedCodes.has(error.code))
+    ? new ToolFailure("change-unconfirmed", "Hardal did not confirm the change, so it may or may not be saved. Do not send it again. Read the destination with get_destinations and tell the user what it shows.")
+    : error;
+}
+
+async function readAnswer<T>(url: URL, init: RequestInit, changesData: boolean): Promise<ReportsApiResult<T>> {
+  const signal = toolCallContext()?.signal;
+  let status: number | undefined;
+  try {
+    const response = await fetch(url, init).catch(() => {
+      throw unreachable(signal);
+    });
+    status = response.status;
+
+    const body = await readEnvelope<T>(response, signal);
+    if (!response.ok || body?.success !== true || body.data === undefined) {
+      throw upstreamFailure(response, body?.error?.code);
+    }
+
+    return { data: body.data, meta: body.meta };
+  } catch (error) {
+    throw changesData ? changeFailure(error, status) : error;
+  }
+}
+
 async function fetchReport<T>(
   subjectToken: string,
   request: ReportRequest,
@@ -153,21 +197,13 @@ async function fetchReport<T>(
   if (context) context.upstreamRequests += 1;
   const headers = new Headers({ Authorization: `Bearer ${delegated.accessToken}` });
   const init: RequestInit = { headers, signal: context?.signal };
-  if (request.method === "POST") {
+  if (request.method === "POST" || request.method === "PATCH") {
     headers.set("Content-Type", "application/json");
     init.method = request.method;
     init.body = JSON.stringify(request.body);
   }
-  const response = await fetch(buildUrl(request.path, request.query), init).catch(() => {
-    throw unreachable(context?.signal);
-  });
-
-  const body = await readEnvelope<T>(response, context?.signal);
-  if (!response.ok || body?.success !== true || body.data === undefined) {
-    throw upstreamFailure(response, body?.error?.code);
-  }
-
-  return { data: body.data, meta: body.meta };
+  const changesData = request.method !== undefined && request.method !== "GET" && request.scope !== undefined;
+  return readAnswer<T>(buildUrl(request.path, request.query), init, changesData);
 }
 
 export async function reportsApiRequest<T>(

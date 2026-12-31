@@ -17,7 +17,8 @@ person or an AI reviewer. `REVIEW.md` sets the priorities.
   `private_key_jwt` assertions, loaded by `src/oauth/service-key.ts` from Key
   Vault in production and from a local file only in development.
 - **The selection key:** `MCP_REPORT_SELECTION_KEY`, which seals Commerce
-  selection ids in `src/reports/item-selection.ts`.
+  selection ids in `src/reports/item-selection.ts` and destination change
+  tokens in `src/reports/change-token.ts`.
 - **Customers' report data:** reports for the tenants each user approved.
 
 ## Trust boundaries
@@ -71,11 +72,16 @@ Most severe first.
    (`src/reports/limits.ts`), tool deadline or upstream body limit bypassed.
 9. A generated key committed: `keys/*.jwk.json` or any JWK, `.env` file or
    credential, including keys written with `service-identity:generate --out`.
-10. An exchanged token with more than the one scope its call needs, or
-    `get_destinations` registered for a connection without
+10. An exchanged token with more than the one scope its call needs, or a
+    destination tool registered for a connection without
     `destinations:manage`.
-11. A new POST path in `ReportRequest`, or anything that could change data in
-    Beacon; every tool is read-only.
+11. A new write path in `ReportRequest`, or a change to Beacon's data that
+    doesn't come from `apply_destination_change` with a change token. A change
+    token that opens for another user, app or tenant or after 10 minutes, or a
+    change sent without `expectedConfigVersion`.
+    A destination tool that accepts a platform token, a webhook address or a
+    secret. A failed change that is sent again, or whose error says to retry
+    when Beacon may have saved it.
 12. Internal hostnames, IP addresses or other non-public details in this repo.
 
 ## Safe patterns
@@ -89,7 +95,8 @@ Most severe first.
   as is, so a coded message must be a literal too, never built from an upstream
   error, a token or user data.
 - Seal and open Commerce selections with `sealItemSelection` and
-  `openItemSelection`.
+  `openItemSelection`, and destination changes with `sealChange` and
+  `openChange`.
 
 ## Out of scope
 

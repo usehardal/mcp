@@ -9,6 +9,7 @@ export const toolErrorCodes = [
   "invalid-pagination", "access-denied", "resource-not-found", "selection-expired", "quota-exceeded",
   "tenant-busy", "deadline-exceeded",
   "upstream-unavailable", "response-too-large", "currency-unavailable", "feature-unavailable", "upstream-contract-mismatch",
+  "change-expired", "change-conflict", "change-unconfirmed",
 ] as const;
 export type ToolErrorCode = (typeof toolErrorCodes)[number];
 

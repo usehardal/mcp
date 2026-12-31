@@ -122,7 +122,8 @@ export function guard<Args extends ZodRawShapeCompat | AnySchema>(
       if (diagnostics) {
         const variant = typeof args?.report === "string"
           ? args.report
-          : typeof args?.mode === "string" ? args.mode : undefined;
+          : typeof args?.mode === "string" ? args.mode
+            : typeof args?.action === "string" ? args.action : undefined;
         logger.info("tool_call", {
           tool: name,
           ...(variant ? { variant } : {}),
