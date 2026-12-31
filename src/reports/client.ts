@@ -1,5 +1,6 @@
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import { config } from "../config";
+import { REPORTS_READ_SCOPE, type ReportsApiScope } from "../oauth/constants";
 import { exchangeReportsApiToken } from "../oauth/exchange-cache";
 import { ToolFailure } from "../tools/output/errors";
 import { reserveReportRequests, reserveTenantReportRequests } from "./rate-limit";
@@ -25,9 +26,10 @@ type ReadOnlyPost = {
   body: object;
 };
 
+/** `scope` is the only permission the exchanged token carries. Defaults to reading reports. */
 export type ReportRequest =
-  | { path: string; query?: ReportsQuery; method?: "GET" }
-  | (ReadOnlyPost & { query?: ReportsQuery });
+  | { path: string; query?: ReportsQuery; method?: "GET"; scope?: ReportsApiScope }
+  | (ReadOnlyPost & { query?: ReportsQuery; scope?: undefined });
 
 const deniedExchange = /invalid_grant|invalid_token|unauthorized_client|invalid_scope|invalid_target|access_denied/;
 
@@ -76,8 +78,17 @@ function upstreamFailure(response: Response, code: unknown): ToolFailure {
   if (typeof code === "string" && code.endsWith("currency-unavailable")) {
     return new ToolFailure("currency-unavailable", "This selection needs a reporting currency the tenant does not have. Sort or group by a non-monetary field.");
   }
+  if (code === "feature-not-enabled") {
+    return new ToolFailure("feature-unavailable", "This feature is not switched on for the tenant's organization (feature-not-enabled). The user can ask Hardal to switch it on.");
+  }
+  if (code === "role-not-allowed") {
+    return new ToolFailure("access-denied", "This needs the admin role in the tenant's organization (role-not-allowed).");
+  }
   if (response.status === 401 || response.status === 403) {
     return new ToolFailure("access-denied", `Beacon declined the report request${reason}.`);
+  }
+  if (code === "destination-not-found") {
+    return new ToolFailure("resource-not-found", "This tenant has no such destination (destination-not-found). List the source's destinations first.");
   }
   if (response.status === 404) return new ToolFailure("resource-not-found", `Beacon has no such report or funnel${reason}.`);
   if (response.status === 429) {
@@ -135,7 +146,7 @@ async function fetchReport<T>(
   subjectToken: string,
   request: ReportRequest,
 ): Promise<ReportsApiResult<T>> {
-  const delegated = await awaitWithDeadline(exchangeReportsApiToken(subjectToken)).catch((error: unknown) => {
+  const delegated = await awaitWithDeadline(exchangeReportsApiToken(subjectToken, request.scope ?? REPORTS_READ_SCOPE)).catch((error: unknown) => {
     throw exchangeFailure(error);
   });
   const context = toolCallContext();

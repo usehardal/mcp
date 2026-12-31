@@ -238,6 +238,9 @@ function classify(tool: unknown, envelope: Fields | undefined, args: Fields | un
       return Array.isArray(data.skills) || data.mode === "manual" ? result("not_applicable") : unknownResult;
     case "get_context":
       return Array.isArray(data.tenants) ? result("not_applicable") : unknownResult;
+    case "get_destinations":
+      if (Array.isArray(data.platforms) || record(data.destination)) return result("not_applicable");
+      return pageResult(countRows(data.destinations), 0);
     case "compare_periods":
       return result(totals(data.metrics, ["current", "previous"]));
     case "get_funnels":

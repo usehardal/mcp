@@ -1,0 +1,111 @@
+{
+  "platforms": [
+    {
+      "platform": "meta",
+      "name": "Meta",
+      "connection": "token",
+      "createdOnlyInBeacon": false,
+      "settings": [
+        {
+          "key": "pixelId",
+          "name": "Pixel ID",
+          "help": "The number shown as the dataset or pixel ID in Meta Events Manager.",
+          "pattern": "^[0-9]{5,20}$",
+          "required": true
+        }
+      ],
+      "events": [
+        "PageView",
+        "ViewContent",
+        "Search",
+        "AddToCart"
+      ],
+      "consentedOnlyDefault": true,
+      "defaultEventRules": [
+        {
+          "event": "page_view",
+          "platformEvent": "PageView",
+          "enabled": true
+        },
+        {
+          "event": "view_item",
+          "platformEvent": "ViewContent",
+          "enabled": true
+        },
+        {
+          "event": "view_item_list",
+          "platformEvent": "ViewContent",
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "platform": "webhook",
+      "name": "Webhook",
+      "connection": "none",
+      "createdOnlyInBeacon": true,
+      "settings": [
+        {
+          "key": "url",
+          "name": "Address",
+          "help": "The HTTPS address of your server that receives the events.",
+          "pattern": "^https://\\S{1,2000}$",
+          "required": true
+        },
+        {
+          "key": "userData",
+          "name": "User data",
+          "help": "How recognized user data is sent: plain or hashed. Plain when left out.",
+          "pattern": "^(plain|hashed)$",
+          "required": false
+        },
+        {
+          "key": "batches",
+          "name": "Batches",
+          "help": "Whether one request can carry a list of events: on or off. Off when left out.",
+          "pattern": "^(on|off)$",
+          "required": false
+        }
+      ],
+      "events": [],
+      "consentedOnlyDefault": true,
+      "defaultEventRules": []
+    }
+  ],
+  "destinations": [
+    {
+      "id": "bc043643-ef8c-4dde-89bd-f8b78311c534",
+      "sourceId": "dddddddd-0000-4000-8000-000000000001",
+      "platform": "meta",
+      "name": "Meta",
+      "status": "paused",
+      "statusReason": "credential-missing",
+      "platformConfig": {
+        "pixelId": "1234567890"
+      },
+      "eventRules": [
+        {
+          "event": "page_view",
+          "enabled": true,
+          "platformEvent": "PageView"
+        },
+        {
+          "event": "view_item",
+          "enabled": true,
+          "platformEvent": "ViewContent"
+        },
+        {
+          "event": "view_item_list",
+          "enabled": true,
+          "platformEvent": "ViewContent"
+        }
+      ],
+      "consentedOnly": true,
+      "configVersion": 1,
+      "credentialUpdatedAt": null,
+      "testMode": null,
+      "createdAt": "2026-12-30T15:01:31.406Z",
+      "updatedAt": "2026-12-30T15:01:31.406Z"
+    }
+  ]
+}

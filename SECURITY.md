@@ -65,15 +65,18 @@ Most severe first.
    body.
 7. One user's token or data reaching another request: state shared across
    requests (each request gets a new server and stateless transport), a
-   cache keyed on anything but the user's token, or a selection id opened
+   cache keyed on anything but the user's token and the exchanged scope, or a selection id opened
    outside the scope it was sealed for.
 8. The rate limits (`src/reports/rate-limit.ts`), in-flight caps
    (`src/reports/limits.ts`), tool deadline or upstream body limit bypassed.
 9. A generated key committed: `keys/*.jwk.json` or any JWK, `.env` file or
    credential, including keys written with `service-identity:generate --out`.
-10. A new POST path in `ReportRequest`, or anything that could change data in
+10. An exchanged token with more than the one scope its call needs, or
+    `get_destinations` registered for a connection without
+    `destinations:manage`.
+11. A new POST path in `ReportRequest`, or anything that could change data in
     Beacon; every tool is read-only.
-11. Internal hostnames, IP addresses or other non-public details in this repo.
+12. Internal hostnames, IP addresses or other non-public details in this repo.
 
 ## Safe patterns
 

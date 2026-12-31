@@ -8,6 +8,8 @@ export const ASSERTION_ALGORITHM = "ES256";
 export const ASSERTION_TTL_SECONDS = 60;
 
 export const REPORTS_READ_SCOPE = "reports:read";
+export const DESTINATIONS_MANAGE_SCOPE = "destinations:manage";
+export type ReportsApiScope = typeof REPORTS_READ_SCOPE | typeof DESTINATIONS_MANAGE_SCOPE;
 
 export enum ServiceOperation {
   Introspect = "introspect",
